@@ -31,6 +31,46 @@ class AdminNotificationController {
   }
 
   /**
+   * POST /api/admin/notifications
+   * Body: { title, message, type?, user_ids?: number[], broadcast?: boolean, related_id? }
+   * Sends a notification to the selected users, or to every user when broadcast=true.
+   */
+  static async send(req, res) {
+    try {
+      const { title, message, type = 'system', user_ids, user_id, broadcast, related_id } = req.body ?? {};
+      if (!title || !String(title).trim()) {
+        return res.status(400).json({ success: false, message: 'Tiêu đề thông báo là bắt buộc.' });
+      }
+      if (!message || !String(message).trim()) {
+        return res.status(400).json({ success: false, message: 'Nội dung thông báo là bắt buộc.' });
+      }
+      if (!AdminNotificationController.TYPES.includes(type)) {
+        return res.status(400).json({
+          success: false,
+          message: `Loại thông báo không hợp lệ. Cho phép: ${AdminNotificationController.TYPES.join(', ')}.`,
+        });
+      }
+      const ids = Array.isArray(user_ids) ? user_ids : user_id !== undefined && user_id !== null ? [user_id] : [];
+      const count = await AdminNotificationModel.send({
+        user_ids: ids,
+        broadcast: broadcast === true || broadcast === 'true',
+        type,
+        title: String(title).trim(),
+        message: String(message).trim(),
+        related_id: related_id !== undefined && related_id !== null && related_id !== '' ? Number(related_id) : null,
+      });
+      return res.status(201).json({
+        success: true,
+        data: { count },
+        message: `Đã gửi thông báo đến ${count} người dùng.`,
+      });
+    } catch (err) {
+      console.error('[AdminNotification.send]', err);
+      return res.status(400).json({ success: false, message: err.message });
+    }
+  }
+
+  /**
    * PATCH /api/admin/notifications/:id/read
    * Mark a single notification as read.
    */
@@ -110,5 +150,8 @@ class AdminNotificationController {
     }
   }
 }
+
+// Allowed values of the notifications.type CHECK constraint.
+AdminNotificationController.TYPES = ['expiration', 'meal_reminder', 'shopping_update', 'system'];
 
 module.exports = AdminNotificationController;

@@ -37,6 +37,21 @@ export interface NotificationListParams {
 type ListResponse = { success: boolean; data: NotificationListResult };
 type DetailResponse = { success: boolean; data: NotificationWithUser };
 type ActionResponse = { success: boolean; message: string };
+type SendResponse = { success: boolean; data: { count: number }; message: string };
+
+/** Allowed values of the notifications.type CHECK constraint. */
+export type NotificationType = "expiration" | "meal_reminder" | "shopping_update" | "system";
+
+export interface SendNotificationPayload {
+  title: string;
+  message: string;
+  type?: NotificationType;
+  /** Recipients; ignored when broadcast is true. */
+  user_ids?: number[];
+  /** Send to every active (non-admin) user. */
+  broadcast?: boolean;
+  related_id?: number | null;
+}
 
 export const adminNotificationApi = {
   /**
@@ -51,6 +66,15 @@ export const adminNotificationApi = {
     if (params?.offset !== undefined) qs.set("offset", String(params.offset));
     const res = await http.get<ListResponse>(`/api/admin/notifications?${qs.toString()}`);
     return res.data;
+  },
+
+  /**
+   * Send a notification to selected users or broadcast to all users.
+   * Returns the number of notifications created.
+   */
+  async send(payload: SendNotificationPayload): Promise<number> {
+    const res = await http.post<SendResponse>("/api/admin/notifications", payload);
+    return res.data.count;
   },
 
   /**

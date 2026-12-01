@@ -147,7 +147,58 @@ async function ensureSchema() {
   return schemaReadyPromise;
 }
 
+// family_invitations has UNIQUE (group_id, invited_user_id, status). Historical rows
+// (accepted/rejected/cancelled/expired) for the same user+family would block a
+// second status transition, so drop the stale history row before transitioning.
+async function clearInvitationHistory(db, { groupId, invitedUserId, status, excludeId }) {
+  if (invitedUserId === null || invitedUserId === undefined) return;
+  await db.query(
+    `DELETE FROM ${invitationTable}
+     WHERE group_id = $1 AND invited_user_id = $2 AND status = $3 AND id <> $4`,
+    [groupId, invitedUserId, status, excludeId]
+  );
+}
+
+// A user belongs to one family at a time. Remove the user's memberships in every
+// family except keepFamilyId; if that leaves a family with members but no admin
+// (the user was its admin), promote the longest-standing remaining member.
+async function leaveOtherFamilies(db, userId, keepFamilyId = null) {
+  const { rows: removed } = await db.query(
+    `DELETE FROM ${m.table}
+     WHERE ${m.userId}::text = $1
+       AND ($2::text IS NULL OR ${m.familyId}::text <> $2::text)
+     RETURNING ${m.familyId} AS family_id`,
+    [String(userId), keepFamilyId === null || keepFamilyId === undefined ? null : String(keepFamilyId)]
+  );
+
+  for (const row of removed) {
+    await db.query(
+      `UPDATE ${m.table}
+       SET ${m.role} = 'admin'
+       WHERE ${m.id} = (
+         SELECT ${m.id} FROM ${m.table}
+         WHERE ${m.familyId} = $1
+         ORDER BY ${m.joinedAt} ASC, ${m.id} ASC
+         LIMIT 1
+       )
+       AND NOT EXISTS (
+         SELECT 1 FROM ${m.table} WHERE ${m.familyId} = $1 AND ${m.role} = 'admin'
+       )`,
+      [row.family_id]
+    );
+  }
+}
+
 async function expirePendingInvitations() {
+  await pool.query(
+    `DELETE FROM ${invitationTable} old
+     USING ${invitationTable} cur
+     WHERE cur.status = 'pending' AND cur.expires_at IS NOT NULL AND cur.expires_at < NOW()
+       AND old.id <> cur.id
+       AND old.status = 'expired'
+       AND old.group_id = cur.group_id
+       AND old.invited_user_id = cur.invited_user_id`
+  );
   await pool.query(
     `UPDATE ${invitationTable}
      SET status = 'expired'
@@ -311,11 +362,7 @@ const FamilyModel = {
       );
       console.log('[Family] SQL result:', result.rows);
 
-      await client.query(
-        `DELETE FROM ${m.table}
-         WHERE ${m.userId}::text = $1`,
-        [String(userId)]
-      );
+      await leaveOtherFamilies(client, userId, result.rows[0].family_id);
 
       await client.query(
         `INSERT INTO ${m.table} (${m.familyId}, ${m.userId}, ${m.role})
@@ -453,7 +500,13 @@ const FamilyModel = {
          SET invited_user_id = $1
          WHERE invited_user_id IS NULL
            AND lower(invited_email) = lower($2)
-           AND status = 'pending'`,
+           AND status = 'pending'
+           AND NOT EXISTS (
+             SELECT 1 FROM ${invitationTable} other
+             WHERE other.group_id = ${invitationTable}.group_id
+               AND other.invited_user_id = $1
+               AND other.status = 'pending'
+           )`,
         [userId, String(userEmail)]
       );
     }
@@ -486,6 +539,7 @@ const FamilyModel = {
 
   async acceptInvitation(invitationId, userId) {
     await ensureSchema();
+    await expirePendingInvitations();
     const client = await pool.connect();
 
     try {
@@ -504,15 +558,23 @@ const FamilyModel = {
       }
       if (invitation.status !== 'pending') {
         await client.query('ROLLBACK');
-        return { status: 'not_pending', family: null };
+        return { status: invitation.status === 'expired' ? 'expired' : 'not_pending', family: null };
       }
 
+      // A user belongs to one family at a time (same rule as join / create / accept-by-token).
+      await leaveOtherFamilies(client, userId, invitation.group_id);
       await client.query(
         `INSERT INTO ${m.table} (${m.familyId}, ${m.userId}, ${m.role})
          VALUES ($1, $2, 'member')
          ON CONFLICT (${m.familyId}, ${m.userId}) DO NOTHING`,
         [invitation.group_id, userId]
       );
+      await clearInvitationHistory(client, {
+        groupId: invitation.group_id,
+        invitedUserId: invitation.invited_user_id,
+        status: 'accepted',
+        excludeId: invitation.id,
+      });
       await client.query(
         `UPDATE ${invitationTable}
          SET status = 'accepted', responded_at = NOW()
@@ -540,6 +602,19 @@ const FamilyModel = {
 
   async rejectInvitation(invitationId, userId) {
     await ensureSchema();
+    const { rows: current } = await pool.query(
+      `SELECT id, group_id, invited_user_id FROM ${invitationTable}
+       WHERE id::text = $1 AND invited_user_id::text = $2 AND status = 'pending'
+       LIMIT 1`,
+      [String(invitationId), String(userId)]
+    );
+    if (!current[0]) return null;
+    await clearInvitationHistory(pool, {
+      groupId: current[0].group_id,
+      invitedUserId: current[0].invited_user_id,
+      status: 'rejected',
+      excludeId: current[0].id,
+    });
     const { rows } = await pool.query(
       `UPDATE ${invitationTable}
        SET status = 'rejected', responded_at = NOW()
@@ -649,23 +724,31 @@ const FamilyModel = {
       }
 
       if (!invitation.invited_user_id) {
+        await clearInvitationHistory(client, {
+          groupId: invitation.group_id,
+          invitedUserId: userId,
+          status: 'pending',
+          excludeId: invitation.id,
+        });
         await client.query(
           `UPDATE ${invitationTable} SET invited_user_id = $1 WHERE id = $2`,
           [userId, invitation.id]
         );
       }
 
-      await client.query(
-        `DELETE FROM ${m.table}
-         WHERE ${m.userId}::text = $1`,
-        [String(userId)]
-      );
+      await leaveOtherFamilies(client, userId, invitation.group_id);
       await client.query(
         `INSERT INTO ${m.table} (${m.familyId}, ${m.userId}, ${m.role})
          VALUES ($1, $2, 'member')
          ON CONFLICT (${m.familyId}, ${m.userId}) DO NOTHING`,
         [invitation.group_id, userId]
       );
+      await clearInvitationHistory(client, {
+        groupId: invitation.group_id,
+        invitedUserId: userId,
+        status: 'accepted',
+        excludeId: invitation.id,
+      });
       await client.query(
         `UPDATE ${invitationTable}
          SET status = 'accepted', responded_at = NOW()
@@ -691,6 +774,71 @@ const FamilyModel = {
     }
   },
 
+  async rejectInvitationByToken(rawToken, userId, userEmail) {
+    await ensureSchema();
+    await expirePendingInvitations();
+    const tokenHash = hashToken(String(rawToken));
+    const client = await pool.connect();
+
+    try {
+      await client.query('BEGIN');
+      const { rows } = await client.query(
+        `SELECT id, group_id, invited_user_id, invited_email, status
+         FROM ${invitationTable}
+         WHERE token_hash = $1
+         FOR UPDATE`,
+        [tokenHash]
+      );
+      const invitation = rows[0];
+      if (!invitation) {
+        await client.query('ROLLBACK');
+        return { status: 'not_found' };
+      }
+      if (invitation.status !== 'pending') {
+        await client.query('ROLLBACK');
+        return { status: invitation.status === 'expired' ? 'expired' : 'not_pending' };
+      }
+      if (String(invitation.invited_email || '').toLowerCase() !== String(userEmail || '').toLowerCase()) {
+        await client.query('ROLLBACK');
+        return { status: 'email_mismatch' };
+      }
+
+      if (!invitation.invited_user_id) {
+        await clearInvitationHistory(client, {
+          groupId: invitation.group_id,
+          invitedUserId: userId,
+          status: 'pending',
+          excludeId: invitation.id,
+        });
+        await client.query(
+          `UPDATE ${invitationTable} SET invited_user_id = $1 WHERE id = $2`,
+          [userId, invitation.id]
+        );
+      }
+      await clearInvitationHistory(client, {
+        groupId: invitation.group_id,
+        invitedUserId: userId,
+        status: 'rejected',
+        excludeId: invitation.id,
+      });
+      await client.query(
+        `UPDATE ${invitationTable}
+         SET status = 'rejected', responded_at = NOW()
+         WHERE id = $1`,
+        [invitation.id]
+      );
+
+      await client.query('COMMIT');
+      return { status: 'rejected' };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      console.error('[Family] rejectInvitationByToken error:', error);
+      throw error;
+    } finally {
+      client.release();
+    }
+  },
+
   async resendInvitation(invitationId, familyId) {
     await ensureSchema();
     const rawToken = crypto.randomBytes(32).toString('hex');
@@ -699,8 +847,19 @@ const FamilyModel = {
 
     const { rows } = await pool.query(
       `UPDATE ${invitationTable}
-       SET token_hash = $3, expires_at = $4, status = 'pending', responded_at = NULL
+       SET token_hash = $3, expires_at = $4, status = 'pending', responded_at = NULL,
+           invited_email = COALESCE(
+             ${invitationTable}.invited_email,
+             (SELECT lower(${u.email}) FROM ${u.table} WHERE ${u.id} = ${invitationTable}.invited_user_id)
+           )
        WHERE id::text = $1 AND group_id::text = $2 AND status IN ('pending', 'expired')
+         AND NOT EXISTS (
+           SELECT 1 FROM ${invitationTable} other
+           WHERE other.id <> ${invitationTable}.id
+             AND other.group_id = ${invitationTable}.group_id
+             AND other.status = 'pending'
+             AND other.invited_user_id = ${invitationTable}.invited_user_id
+         )
        RETURNING id, group_id, inviter_user_id, invited_user_id, invited_email, status, created_at, responded_at, expires_at`,
       [String(invitationId), String(familyId), tokenHash, expiresAt]
     );
@@ -711,6 +870,19 @@ const FamilyModel = {
 
   async cancelInvitation(invitationId, familyId) {
     await ensureSchema();
+    const { rows: current } = await pool.query(
+      `SELECT id, group_id, invited_user_id FROM ${invitationTable}
+       WHERE id::text = $1 AND group_id::text = $2 AND status IN ('pending', 'expired')
+       LIMIT 1`,
+      [String(invitationId), String(familyId)]
+    );
+    if (!current[0]) return null;
+    await clearInvitationHistory(pool, {
+      groupId: current[0].group_id,
+      invitedUserId: current[0].invited_user_id,
+      status: 'cancelled',
+      excludeId: current[0].id,
+    });
     const { rows } = await pool.query(
       `UPDATE ${invitationTable}
        SET status = 'cancelled', responded_at = NOW()
@@ -741,11 +913,7 @@ const FamilyModel = {
 
     try {
       await client.query('BEGIN');
-      await client.query(
-        `DELETE FROM ${m.table}
-         WHERE ${m.userId}::text = $1`,
-        [String(userId)]
-      );
+      await leaveOtherFamilies(client, userId, familyId);
       const { rows } = await client.query(
         `INSERT INTO ${m.table} (${m.familyId}, ${m.userId}, ${m.role})
          VALUES ($1, $2, 'member')
@@ -825,6 +993,40 @@ const FamilyModel = {
     } finally {
       client.release();
     }
+  },
+
+  async listActivities(familyId, limit = 50) {
+    await ensureSchema();
+    const { rows } = await pool.query(
+      `SELECT
+        fa.id,
+        fa.family_id,
+        fa.user_id,
+        fa.action_type,
+        fa.message,
+        fa.target,
+        fa.quantity,
+        fa.created_at,
+        ${u.table}.${u.fullName} AS actor_name
+       FROM family_activities fa
+       LEFT JOIN ${u.table} ON ${u.table}.${u.id} = fa.user_id
+       WHERE fa.family_id::text = $1
+       ORDER BY fa.created_at DESC, fa.id DESC
+       LIMIT $2`,
+      [String(familyId), Math.min(Math.max(Number(limit) || 50, 1), 200)]
+    );
+
+    return rows.map((row) => ({
+      id: String(row.id),
+      family_id: row.family_id === null ? null : String(row.family_id),
+      user_id: row.user_id === null ? null : String(row.user_id),
+      action_type: row.action_type,
+      message: row.message,
+      target: row.target ?? undefined,
+      quantity: row.quantity === null ? undefined : Number(row.quantity),
+      created_at: row.created_at,
+      actor_name: row.actor_name ?? null,
+    }));
   },
 
   async detachMemberFromFamily(userId, familyId) {

@@ -16,6 +16,7 @@ class ShoppingModel {
   }
 
   async findById(listId) {
+    if (!/^\d+$/.test(String(listId ?? ''))) return null;
     const { rows } = await dbQuery(
       `SELECT sl.id, sl.user_id, sl.group_id, sl.list_type, sl.name, sl.plan_date, sl.status,
               sl.assigned_user_id, sl.created_at, sl.updated_at
@@ -167,13 +168,15 @@ class ShoppingModel {
 
   async findFoodByName(name) {
     const { rows } = await dbQuery(
-      `SELECT id, food_name, unit_id, category_id, icon FROM foods WHERE food_name = $1`,
-      [name]
+      `SELECT id, food_name, unit_id, category_id, icon FROM foods
+       WHERE lower(food_name) = lower($1) ORDER BY id LIMIT 1`,
+      [String(name || '').trim()]
     );
     return rows[0] || null;
   }
 
   async findFoodById(foodId) {
+    if (!/^\d+$/.test(String(foodId ?? ''))) return null;
     const { rows } = await dbQuery(
       `SELECT id, food_name, unit_id, category_id, icon FROM foods WHERE id = $1`,
       [Number(foodId)],
@@ -191,10 +194,19 @@ class ShoppingModel {
 
   async getUserFamilyId(userId) {
     const { rows } = await dbQuery(
-      `SELECT gm.group_id FROM group_members gm WHERE gm.user_id = $1 LIMIT 1`,
+      `SELECT gm.group_id FROM group_members gm WHERE gm.user_id = $1 ORDER BY gm.id LIMIT 1`,
       [userId]
     );
     return rows[0]?.group_id || null;
+  }
+
+  async isGroupMember(groupId, userId) {
+    if (!/^\d+$/.test(String(groupId ?? '')) || !/^\d+$/.test(String(userId ?? ''))) return false;
+    const { rows } = await dbQuery(
+      `SELECT 1 FROM group_members WHERE group_id = $1 AND user_id = $2 LIMIT 1`,
+      [Number(groupId), Number(userId)]
+    );
+    return rows.length > 0;
   }
 
   async getGroupMembers(groupId, excludeUserId) {

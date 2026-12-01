@@ -12,8 +12,8 @@ class AdminStatsModel {
       mealPlansResult,
       activeShoppingResult,
     ] = await Promise.all([
-      query(`SELECT COUNT(*) AS total FROM users WHERE UPPER(role) = 'USER' AND COALESCE(is_locked, FALSE) = FALSE`),
-      query(`SELECT COUNT(*) AS total FROM users WHERE UPPER(role) = 'ADMIN'`),
+      query(`SELECT COUNT(*) AS total FROM users WHERE UPPER(role) = 'USER' AND COALESCE(is_locked, FALSE) = FALSE AND is_deleted = FALSE`),
+      query(`SELECT COUNT(*) AS total FROM users WHERE UPPER(role) = 'ADMIN' AND is_deleted = FALSE`),
       query(`SELECT COUNT(*) AS total FROM foods`),
       query(`SELECT COUNT(*) AS total FROM recipes WHERE is_public = TRUE`),
       query(`SELECT COUNT(*) AS total FROM family_groups`),

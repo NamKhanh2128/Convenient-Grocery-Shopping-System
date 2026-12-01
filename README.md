@@ -153,6 +153,34 @@ Convenient-Grocery-Shopping-System/
 
 ---
 
+### ⚡ Chạy demo nhanh (1 lệnh, không cần Docker / Supabase)
+
+```bash
+npm install
+npm run demo
+```
+
+Lệnh `npm run demo` tự động:
+1. Khởi động **PostgreSQL nhúng** (embedded-postgres) tại `127.0.0.1:5433`. Lần chạy đầu tiên tự tạo schema + dữ liệu mẫu từ `database/init/*.sql`.
+2. Tạo các file `.env` mặc định nếu chưa có.
+3. Chạy Backend API (`http://localhost:3000`), App người dùng (`http://localhost:5173`) và Trang quản trị (`http://localhost:5174`).
+
+**Tài khoản demo:**
+
+| Vai trò | Email | Mật khẩu |
+|---|---|---|
+| Quản trị viên (Admin app) | `admin@nateat.vn` | `Admin@123` |
+| Chủ gia đình "Gia đình An" | `user@nateat.vn` | `User@123` |
+| Thành viên gia đình | `member@nateat.vn` | `User@123` |
+
+Mã mời gia đình mẫu: `NATEAT01`. Khôi phục dữ liệu mẫu: dừng `npm run demo` rồi chạy `npm run db:reset` (Ctrl+C sau khi thấy "PostgreSQL ready"). Email (quên mật khẩu, lời mời gia đình) khi chưa cấu hình SMTP sẽ được in ra console của backend.
+
+### ☁️ Deploy lên cloud (Render Blueprint)
+
+File [render.yaml](render.yaml) mô tả toàn bộ hệ thống (PostgreSQL + API + 2 static site). Trên Render: **New → Blueprint → chọn repo này → Apply**. API tự khởi tạo schema + dữ liệu mẫu ở lần chạy đầu (`backend/scripts/init-db.js`).
+
+---
+
 ### Cách 1: Chạy trực tiếp trên máy cục bộ (Local Development)
 
 Nhờ cấu hình **NPM Workspaces** tại thư mục gốc, bạn không cần phải di chuyển thủ công (`cd`) vào từng thư mục con để cài đặt dependency hay chạy dev server.
@@ -171,11 +199,11 @@ Lệnh này sẽ tự động phân tích và cài đặt tất cả các gói t
    - Chỉnh sửa các giá trị kết nối cơ sở dữ liệu và mã khóa JWT:
      ```env
      PORT=3000
-     DATABASE_URL=postgresql://<username>:<password>@<host>:<port>/<dbname>
+     DATABASE_URL=postgresql://nateat:nateat@127.0.0.1:5433/nateat   # DB local: npm run db
      JWT_SECRET=your-custom-jwt-secret
      JWT_SECRET_ACCESS=your-custom-access-secret
      JWT_SECRET_REFRESH=your-custom-refresh-secret
-     DB_SSL=true
+     DB_SSL=false
      DB_POOL_MAX=10
      ```
 
@@ -186,12 +214,15 @@ Lệnh này sẽ tự động phân tích và cài đặt tất cả các gói t
    - Cấu hình địa chỉ gọi API backend (mặc định trỏ về `http://localhost:3000/api`):
      ```env
      VITE_API_BASE_URL=http://localhost:3000/api
-     VITE_SUPABASE_URL=https://your-supabase-url.supabase.co
-     VITE_SUPABASE_PUBLISHABLE_KEY=your-supabase-public-key
      ```
 
 #### Bước 3: Khởi chạy dự án bằng lệnh Workspace ở root
 Tại thư mục gốc của dự án, bạn hãy mở các cửa sổ Terminal riêng biệt và chạy các lệnh tương ứng:
+
+* **Chạy Database local** (PostgreSQL nhúng, cổng 5433):
+  ```bash
+  npm run db
+  ```
 
 * **Chạy API Backend**:
   ```bash
@@ -218,7 +249,7 @@ Tại thư mục gốc của dự án, bạn hãy mở các cửa sổ Terminal 
 Dự án đã tích hợp đầy đủ cấu hình Docker cho cả 3 dịch vụ. Nginx được sử dụng làm reverse proxy để phân phối file tĩnh của React SPA một cách tối ưu.
 
 #### Bước 1: Cấu hình biến môi trường
-Trước khi chạy, hãy mở file [deploy/docker/docker-compose.yml](file:///c:/Users/KHANH/Documents/GitHub/Convenient-Grocery-Shopping-System/deploy/docker/docker-compose.yml) và kiểm tra lại biến môi trường `DATABASE_URL` trong mục cấu hình của service `backend` để đảm bảo kết nối đúng cơ sở dữ liệu Supabase của bạn.
+File [deploy/docker/docker-compose.yml](deploy/docker/docker-compose.yml) đã bao gồm sẵn PostgreSQL (tự nạp schema + dữ liệu mẫu từ `database/init`). Có thể đặt biến môi trường `JWT_SECRET`, `JWT_SECRET_ACCESS`, `JWT_SECRET_REFRESH` trước khi chạy.
 
 #### Bước 2: Build và Khởi chạy Containers
 Chạy lệnh duy nhất sau tại thư mục gốc của dự án:

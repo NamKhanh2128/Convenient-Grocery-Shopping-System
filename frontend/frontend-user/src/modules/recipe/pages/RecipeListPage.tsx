@@ -20,6 +20,7 @@ const TIME_TAGS = [
 export function RecipeListPage() {
   const navigate = useNavigate();
   const family = useAuthStore((state) => state.family)!;
+  const user = useAuthStore((state) => state.user);
   const {
     recipes,
     popular,
@@ -28,9 +29,12 @@ export function RecipeListPage() {
     search,
     timeTag,
     privacy,
+    categoryId,
+    categories,
     setSearch,
     setTimeTag,
     setPrivacy,
+    setCategoryId,
     load,
     loadPopular,
     remove,
@@ -48,7 +52,7 @@ export function RecipeListPage() {
       void load(family.family_id);
     }, delay);
     return () => window.clearTimeout(timer);
-  }, [family.family_id, search, timeTag, privacy, load]);
+  }, [family.family_id, search, timeTag, privacy, categoryId, load]);
 
   useEffect(() => {
     if (error) toast.error(error);
@@ -142,6 +146,19 @@ export function RecipeListPage() {
             <SelectItem value="FAMILY">Gia đình</SelectItem>
           </SelectContent>
         </Select>
+        <Select value={categoryId} onValueChange={setCategoryId}>
+          <SelectTrigger className="w-[160px]">
+            <SelectValue placeholder="Danh mục" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">Tất cả danh mục</SelectItem>
+            {categories.map((cat) => (
+              <SelectItem key={cat.id} value={String(cat.id)}>
+                {cat.ten}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       </div>
 
       {loading ? (
@@ -173,7 +190,11 @@ export function RecipeListPage() {
                   <Button
                     size="icon"
                     variant="ghost"
-                    onClick={() => void toggleFavorite(recipe.recipe_id, !recipe.is_favorite, family.family_id)}
+                    onClick={() =>
+                      toggleFavorite(recipe.recipe_id, !recipe.is_favorite, family.family_id).catch((err) =>
+                        toast.error(err instanceof Error ? err.message : "Không thể cập nhật yêu thích"),
+                      )
+                    }
                   >
                     <Heart className={recipe.is_favorite ? "fill-red-500 text-red-500" : ""} />
                   </Button>
@@ -189,7 +210,7 @@ export function RecipeListPage() {
                   <Button className="flex-1 bg-[#7655aa]" onClick={() => navigate(`/recipes/${recipe.recipe_id}`)}>
                     Xem chi tiết
                   </Button>
-                  {recipe.loai_quyen !== "SYSTEM" && (
+                  {recipe.loai_quyen !== "SYSTEM" && recipe.owner_id === user?.user_id && (
                     <Button size="icon" variant="outline" onClick={() => setDeleteId(recipe.recipe_id)}>
                       <Trash2 className="h-4 w-4" />
                     </Button>

@@ -13,6 +13,7 @@ export function InvitationAcceptPage() {
   const [searchParams] = useSearchParams();
   const token = searchParams.get("token") ?? "";
   const user = useAuthStore((s) => s.user);
+  const authLoading = useAuthStore((s) => s.loading);
   const refreshFamily = useAuthStore((s) => s.refreshFamily);
 
   const [state, setState] = useState<PageState>("loading");
@@ -64,7 +65,27 @@ export function InvitationAcceptPage() {
     }
   }
 
-  if (state === "loading") {
+  async function handleReject() {
+    if (!user) {
+      navigate("/dashboard");
+      return;
+    }
+
+    setState("accepting");
+    try {
+      await familyApi.rejectInvitationByToken(token);
+      toast.success("Đã từ chối lời mời.");
+      navigate("/dashboard");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Không thể từ chối lời mời.";
+      setErrorMessage(msg);
+      setState("error");
+      toast.error(msg);
+    }
+  }
+
+  // Wait for the session bootstrap so a logged-in user is not sent to /login.
+  if (state === "loading" || (state === "valid" && authLoading)) {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-[#f8f6fb] px-4">
         <div className="w-full max-w-md rounded-2xl bg-white p-8 shadow-lg text-center">
@@ -186,7 +207,8 @@ export function InvitationAcceptPage() {
             <Button
               variant="outline"
               className="w-full"
-              onClick={() => navigate("/dashboard")}
+              disabled={state === "accepting"}
+              onClick={handleReject}
             >
               Từ chối
             </Button>

@@ -32,7 +32,8 @@ export const useFridgeStore = create<FridgeState>((set, get) => ({
     await get().load(payload.family_id);
   },
   update: async (id, payload, family_id) => {
-    await fridgeApi.update(id, payload);
+    const current = get().items.find((item) => item.fridge_item_id === id);
+    await fridgeApi.update(id, payload, family_id, current);
     await get().load(family_id);
   },
   consume: async (id, quantityUsed, family_id) => {

@@ -5,9 +5,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AppModal } from "@/shared/components/AppModal";
 import { ScreenHeader } from "@/shared/components/ScreenHeader";
-import { familyApi, type ReceivedFamilyInvitation, type SentFamilyInvitation } from "@/modules/family/api/familyApi";
+import {
+  familyApi,
+  type FamilyActivityItem,
+  type ReceivedFamilyInvitation,
+  type SentFamilyInvitation,
+} from "@/modules/family/api/familyApi";
 import { useAuthStore } from "@/modules/auth/store/authStore";
-import type { Family, FamilyActivity, User } from "@/types";
+import type { Family, User } from "@/types";
 import { relativeTime } from "@/shared/utils/date";
 
 type ModalName = "create" | "join" | "rename" | "invite" | null;
@@ -17,7 +22,7 @@ export function FamilyPage() {
   const refreshFamily = useAuthStore((state) => state.refreshFamily);
   const [currentFamily, setCurrentFamily] = useState<Family | null>(null);
   const [members, setMembers] = useState<User[]>([]);
-  const [activities, setActivities] = useState<FamilyActivity[]>([]);
+  const [activities, setActivities] = useState<FamilyActivityItem[]>([]);
   const [sentInvitations, setSentInvitations] = useState<SentFamilyInvitation[]>([]);
   const [receivedInvitations, setReceivedInvitations] = useState<ReceivedFamilyInvitation[]>([]);
   const [loading, setLoading] = useState(true);
@@ -437,6 +442,7 @@ export function FamilyPage() {
                              invitation.status === 'accepted' ? 'Đã chấp nhận' :
                              invitation.status === 'expired' ? 'Hết hạn' :
                              invitation.status === 'cancelled' ? 'Đã hủy' :
+                             invitation.status === 'rejected' ? 'Đã từ chối' :
                              invitation.status}
                           </span>
                           {invitation.expiresAt && invitation.status === 'pending' && (
@@ -497,13 +503,13 @@ export function FamilyPage() {
           <div className="mt-4 space-y-3">
             {activities.map((activity) => (
               <div key={activity.id} className="rounded-[8px] border p-3">
-                <b>{members.find((item) => item.user_id === activity.user_id)?.full_name ?? "Thành viên"}</b>
+                <b>{members.find((item) => item.user_id === activity.user_id)?.full_name ?? activity.actor_name ?? "Thành viên"}</b>
                 <p className="text-sm">{activity.message}</p>
                 <p className="text-xs text-[#9188a1]">{relativeTime(activity.created_at)}</p>
               </div>
             ))}
           </div>
-          {activities.length === 0 && <p className="mt-4 text-sm text-[#746d82]">Chưa có hoạt động gia đình từ backend.</p>}
+          {activities.length === 0 && <p className="mt-4 text-sm text-[#746d82]">Chưa có hoạt động gia đình.</p>}
         </div>
       </section>
 

@@ -2,7 +2,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { UserPlus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { z } from "zod";
 import { useAuthStore } from "@/modules/auth/store/authStore";
@@ -15,6 +15,8 @@ import { registerSchema } from "../schemas";
 type FormValues = z.infer<typeof registerSchema>;
 
 export function RegisterPage() {
+  const [searchParams] = useSearchParams();
+  const returnTo = searchParams.get("returnTo");
   const navigate = useNavigate();
   const registerUser = useAuthStore((state) => state.register);
   const loading = useAuthStore((state) => state.loading);
@@ -35,7 +37,7 @@ export function RegisterPage() {
       setSuccessOpen(true);
     } catch (error) {
       const message = error instanceof Error ? error.message : "Đăng ký thất bại.";
-      if (message.includes("Email")) setError("email", { message: "Email đã tồn tại" });
+      if (message.includes("Email")) setError("email", { message });
       else toast.error(message);
     }
   }
@@ -61,7 +63,7 @@ export function RegisterPage() {
         </form>
         <p className="mt-4 text-center text-sm text-[#746d82]">{t("hasAccount")} <Link className="font-bold text-[#7655aa]" to="/login">{t("loginLink")}</Link></p>
       </div>
-      <AppModal open={successOpen} onOpenChange={setSuccessOpen} type="success" title="Tạo tài khoản thành công" primaryLabel="Đăng nhập ngay" secondaryLabel={t("cancel")} onPrimary={() => navigate("/login", { replace: true })} />
+      <AppModal open={successOpen} onOpenChange={setSuccessOpen} type="success" title="Tạo tài khoản thành công" primaryLabel="Đăng nhập ngay" secondaryLabel={t("cancel")} onPrimary={() => navigate(returnTo ? `/login?returnTo=${encodeURIComponent(returnTo)}` : "/login", { replace: true })} />
     </div>
   );
 }

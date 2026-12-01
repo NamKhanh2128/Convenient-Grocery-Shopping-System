@@ -3,6 +3,7 @@ import { Mail, Plus, Send } from "lucide-react";
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { Link } from "react-router-dom";
+import { toast } from "sonner";
 import { z } from "zod";
 import { useAuthStore } from "@/modules/auth/store/authStore";
 import { Button } from "@/components/ui/button";
@@ -26,8 +27,12 @@ export function ForgotPasswordPage() {
   } = useForm<FormValues>({ resolver: zodResolver(forgotPasswordSchema) });
 
   async function onSubmit(values: FormValues) {
-    await forgotPassword(values.email);
-    setSent(true);
+    try {
+      await forgotPassword(values.email);
+      setSent(true);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Không thể gửi yêu cầu. Vui lòng thử lại.");
+    }
   }
 
   return (

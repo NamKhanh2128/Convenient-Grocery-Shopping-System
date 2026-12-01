@@ -18,6 +18,9 @@ function killWindows() {
   for (const line of out.split('\n')) {
     if (!line.includes('LISTENING')) continue;
     const parts = line.trim().split(/\s+/);
+    // findstr :3000 also matches :30000, :30001 ... — only kill exact local-port matches.
+    const localAddr = parts[1] || '';
+    if (!localAddr.endsWith(`:${port}`)) continue;
     const pid = Number(parts[parts.length - 1]);
     if (pid > 0) pids.add(pid);
   }

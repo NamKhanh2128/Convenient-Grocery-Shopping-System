@@ -6,11 +6,15 @@ import {
   Eye,
   Trash2,
   MailOpen,
+  Send,
 } from "lucide-react";
 import {
   adminNotificationApi,
   type NotificationWithUser,
+  type NotificationType,
 } from "@/api/adminNotificationApi";
+import { adminUserApi } from "@/api/adminUserApi";
+import type { User } from "@/types";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { SearchInput } from "@/components/shared/SearchInput";
 import { FilterBar, type FilterConfig } from "@/components/shared/FilterBar";
@@ -20,24 +24,30 @@ import { Pagination } from "@/components/shared/Pagination";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { AppModal } from "@/components/shared/AppModal";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 // ── Schema-backed type values ─────────────────────────────────────────────────
-// notifications.type — examples from schema description
+// notifications.type — values allowed by the DB CHECK constraint
+// ('expiration', 'meal_reminder', 'shopping_update', 'system').
 const TYPE_LABELS: Record<string, string> = {
   expiration: "Hết hạn",
   shopping_update: "Mua sắm",
-  meal_plan: "Thực đơn",
+  meal_reminder: "Thực đơn",
   system: "Hệ thống",
-  info: "Thông tin",
 };
 
 const TYPE_COLORS: Record<string, string> = {
   expiration: "bg-rose-500/10 text-rose-600 border-rose-500/20",
   shopping_update: "bg-blue-500/10 text-blue-600 border-blue-500/20",
-  meal_plan: "bg-emerald-500/10 text-emerald-600 border-emerald-500/20",
+  meal_reminder: "bg-emerald-500/10 text-emerald-600 border-emerald-500/20",
   system: "bg-slate-500/10 text-slate-600 border-slate-500/20",
-  info: "bg-[#eee9f7] text-[#7655aa] border-[#7655aa]/20",
 };
+
+const ALL_USERS = "ALL";
 
 const PAGE_SIZE_DEFAULT = 20;
 
@@ -63,6 +73,15 @@ export function NotificationListPage() {
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
   const [detailNotif, setDetailNotif] = useState<NotificationWithUser | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
+
+  // Send / broadcast dialog
+  const [sendOpen, setSendOpen] = useState(false);
+  const [sendUsers, setSendUsers] = useState<User[]>([]);
+  const [sendRecipient, setSendRecipient] = useState<string>(ALL_USERS);
+  const [sendType, setSendType] = useState<NotificationType>("system");
+  const [sendTitle, setSendTitle] = useState("");
+  const [sendMessage, setSendMessage] = useState("");
+  const [sending, setSending] = useState(false);
 
   const offset = (currentPage - 1) * pageSize;
 
@@ -162,6 +181,48 @@ export function NotificationListPage() {
     }
   };
 
+  const handleOpenSend = async () => {
+    setSendRecipient(ALL_USERS);
+    setSendType("system");
+    setSendTitle("");
+    setSendMessage("");
+    setSendOpen(true);
+    if (sendUsers.length === 0) {
+      try {
+        const data = await adminUserApi.list({ limit: 1000 });
+        setSendUsers(data.users.filter((u) => u.role !== "ADMIN"));
+      } catch {
+        toast.error("Không thể tải danh sách người dùng.");
+      }
+    }
+  };
+
+  const handleSend = async () => {
+    if (!sendTitle.trim() || !sendMessage.trim()) {
+      toast.error("Vui lòng nhập tiêu đề và nội dung thông báo.");
+      return;
+    }
+    setSending(true);
+    try {
+      const count = await adminNotificationApi.send({
+        title: sendTitle.trim(),
+        message: sendMessage.trim(),
+        type: sendType,
+        ...(sendRecipient === ALL_USERS
+          ? { broadcast: true }
+          : { user_ids: [Number(sendRecipient)] }),
+      });
+      toast.success(`Đã gửi thông báo đến ${count} người dùng.`);
+      setSendOpen(false);
+      await loadNotifications();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Không thể gửi thông báo.";
+      toast.error(message);
+    } finally {
+      setSending(false);
+    }
+  };
+
   // ── Filter configs ───────────────────────────────────────────────────────────
 
   const filterConfigs: FilterConfig[] = [
@@ -174,9 +235,8 @@ export function NotificationListPage() {
         { label: "Tất cả loại", value: "ALL" },
         { label: "Hết hạn", value: "expiration" },
         { label: "Mua sắm", value: "shopping_update" },
-        { label: "Thực đơn", value: "meal_plan" },
+        { label: "Thực đơn", value: "meal_reminder" },
         { label: "Hệ thống", value: "system" },
-        { label: "Thông tin", value: "info" },
       ],
     },
     {
@@ -317,14 +377,23 @@ export function NotificationListPage() {
         title="Quản Lý Thông Báo"
         description="Xem, lọc, và quản lý các thông báo hệ thống gửi đến người dùng."
         actions={
-          <Button
-            variant="outline"
-            className="rounded-[8px] h-10 px-4 flex items-center gap-1.5 text-xs font-bold"
-            onClick={handleMarkAllAsRead}
-          >
-            <CheckCheck className="h-4 w-4" />
-            Đọc tất cả
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              className="rounded-[8px] h-10 px-4 flex items-center gap-1.5 text-xs font-bold"
+              onClick={handleMarkAllAsRead}
+            >
+              <CheckCheck className="h-4 w-4" />
+              Đọc tất cả
+            </Button>
+            <Button
+              className="bg-[#7655aa] hover:bg-[#67489a] font-bold rounded-[8px] flex items-center gap-1.5 h-10 px-4 text-white text-xs"
+              onClick={handleOpenSend}
+            >
+              <Send className="h-4 w-4" />
+              Gửi thông báo
+            </Button>
+          </div>
         }
       />
 
@@ -473,6 +542,104 @@ export function NotificationListPage() {
           </div>
         )}
       </AppModal>
+
+      {/* ── Send / broadcast dialog ─────────────────────────────────────────── */}
+      <Dialog open={sendOpen} onOpenChange={(open) => !sending && setSendOpen(open)}>
+        <DialogContent className="max-w-md bg-white rounded-2xl shadow-xl border border-border/40 p-6">
+          <DialogHeader className="mb-2">
+            <DialogTitle className="text-lg font-bold text-[#5b368d] flex items-center gap-2">
+              <Send className="h-5 w-5" />
+              Gửi thông báo
+            </DialogTitle>
+            <DialogDescription className="text-xs text-muted-foreground">
+              Gửi thông báo đến một người dùng cụ thể hoặc toàn bộ người dùng.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4">
+            <div className="space-y-1.5">
+              <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Người nhận</Label>
+              <Select value={sendRecipient} onValueChange={setSendRecipient}>
+                <SelectTrigger className="h-10 rounded-[8px] border-border bg-card font-semibold text-sm">
+                  <SelectValue placeholder="Chọn người nhận..." />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL_USERS} className="font-semibold text-xs">
+                    Tất cả người dùng
+                  </SelectItem>
+                  {sendUsers.map((u) => (
+                    <SelectItem key={u.id} value={String(u.id)} className="text-xs">
+                      {u.full_name} ({u.email})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Loại</Label>
+              <Select value={sendType} onValueChange={(v) => setSendType(v as NotificationType)}>
+                <SelectTrigger className="h-10 rounded-[8px] border-border bg-card font-semibold text-sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.entries(TYPE_LABELS).map(([value, label]) => (
+                    <SelectItem key={value} value={value} className="text-xs">
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="notif-title" className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
+                Tiêu đề <span className="text-destructive">*</span>
+              </Label>
+              <Input
+                id="notif-title"
+                value={sendTitle}
+                onChange={(e) => setSendTitle(e.target.value)}
+                placeholder="Nhập tiêu đề thông báo"
+                className="h-10 rounded-[8px]"
+                maxLength={255}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="notif-message" className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
+                Nội dung <span className="text-destructive">*</span>
+              </Label>
+              <Textarea
+                id="notif-message"
+                value={sendMessage}
+                onChange={(e) => setSendMessage(e.target.value)}
+                placeholder="Nhập nội dung thông báo"
+                className="min-h-[100px] rounded-[8px]"
+              />
+            </div>
+          </div>
+
+          <div className="mt-6 flex justify-end gap-2">
+            <Button
+              variant="outline"
+              className="rounded-[8px] h-9 px-4 text-xs font-bold"
+              onClick={() => setSendOpen(false)}
+              disabled={sending}
+            >
+              Hủy
+            </Button>
+            <Button
+              className="bg-[#7655aa] hover:bg-[#67489a] text-white font-bold rounded-[8px] h-9 px-4 text-xs flex items-center gap-1.5"
+              onClick={handleSend}
+              disabled={sending}
+            >
+              <Send className="h-4 w-4" />
+              {sending ? "Đang gửi..." : "Gửi"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* ── Single delete confirm ────────────────────────────────────────────── */}
       <ConfirmDialog

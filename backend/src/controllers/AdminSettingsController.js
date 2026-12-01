@@ -1,4 +1,24 @@
+const fs = require('fs');
+const path = require('path');
 const { query, pool } = require('../config/db');
+
+// Demo seed data. Reset restores the database to exactly this state.
+const SEED_FILE_CANDIDATES = [
+  process.env.SEED_SQL_PATH,
+  path.resolve(__dirname, '../../../database/init/002_seed.sql'),
+  path.resolve(__dirname, '../../database/init/002_seed.sql'),
+].filter(Boolean);
+
+function loadSeedSql() {
+  for (const candidate of SEED_FILE_CANDIDATES) {
+    try {
+      if (fs.existsSync(candidate)) return fs.readFileSync(candidate, 'utf8');
+    } catch {
+      /* try next */
+    }
+  }
+  return null;
+}
 
 class AdminSettingsController {
   /**
@@ -66,9 +86,13 @@ class AdminSettingsController {
 
   /**
    * POST /api/admin/settings/reset-database
-   * WARNING: Truncates all data tables except seed/reference data
-   * (users, foods, food_categories, units, roles, danh_muc_cong_thuc).
-   * Requires confirmation header.
+   * WARNING: Restores the database to the demo seed state
+   * (database/init/002_seed.sql): every table is truncated (identities
+   * restarted) and the seed is re-applied in one transaction. If the seed
+   * file is not available (e.g. deployed without the database/ folder), it
+   * falls back to wiping only user-generated data and keeping users and the
+   * reference catalogs.
+   * Requires confirmation header or body.
    */
   static async resetDatabase(req, res) {
     const confirmation = req.headers['x-confirm-reset'] || req.body?.confirmation;
@@ -79,10 +103,29 @@ class AdminSettingsController {
       });
     }
 
+    const seedSql = loadSeedSql();
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      // Truncate in dependency order (children before parents)
+
+      if (seedSql) {
+        const { rows } = await client.query(
+          `SELECT tablename FROM pg_tables WHERE schemaname = 'public'`
+        );
+        if (rows.length > 0) {
+          const tables = rows.map((r) => `"${r.tablename.replace(/"/g, '""')}"`).join(', ');
+          await client.query(`TRUNCATE TABLE ${tables} RESTART IDENTITY CASCADE`);
+        }
+        await client.query(seedSql);
+        await client.query('COMMIT');
+        return res.status(200).json({
+          success: true,
+          message: 'Cơ sở dữ liệu đã được khôi phục về dữ liệu mẫu ban đầu.',
+          data: { mode: 'seed' },
+        });
+      }
+
+      // Fallback (no seed file): truncate in dependency order (children before parents)
       await client.query(`TRUNCATE TABLE shopping_list_items        RESTART IDENTITY CASCADE`);
       await client.query(`TRUNCATE TABLE shopping_lists             RESTART IDENTITY CASCADE`);
       await client.query(`TRUNCATE TABLE meal_plan_items            RESTART IDENTITY CASCADE`);
@@ -102,6 +145,7 @@ class AdminSettingsController {
       return res.status(200).json({
         success: true,
         message: 'Cơ sở dữ liệu đã được đặt lại về trạng thái ban đầu.',
+        data: { mode: 'truncate' },
       });
     } catch (err) {
       await client.query('ROLLBACK');

@@ -3,6 +3,7 @@ const { FamilyController } = require('../controllers/FamilyController');
 const { FamilyModel } = require('../models/FamilyModel');
 const { authTokenService } = require('../services/authService');
 const { invitationLimiter } = require('../middlewares/rateLimitMiddleware');
+const { clearUserCache } = require('../middleware/auth');
 
 const router = express.Router();
 
@@ -63,11 +64,18 @@ router.get('/invitations/token/:token', FamilyController.getInvitationByToken);
 // ─── Authenticated routes ─────────────────────────────────────────────────────
 router.use(authenticateFamilyRequest);
 
+// Membership may have changed: drop cached family context used by other modules.
+router.use((req, res, next) => {
+  if (req.method !== 'GET') res.on('finish', clearUserCache);
+  next();
+});
+
 router.get('/me', FamilyController.getMe);
 router.post('/', FamilyController.create);
 router.post('/join', FamilyController.join);
 router.patch('/me', FamilyController.updateMe);
 router.get('/members', FamilyController.listMembers);
+router.get('/activities', FamilyController.listActivities);
 router.post('/members', FamilyController.addMember);
 router.delete('/members/:id', FamilyController.removeMember);
 router.delete('/leave', FamilyController.leave);
@@ -76,6 +84,7 @@ router.patch('/admin/transfer', FamilyController.transferAdmin);
 // Specific token-based routes MUST come before /:id wildcard routes in Express
 router.post('/invitations', invitationLimiter, FamilyController.inviteByEmail);
 router.post('/invitations/token/:token/accept', FamilyController.acceptInvitationByToken);
+router.post('/invitations/token/:token/reject', FamilyController.rejectInvitationByToken);
 
 // Parameterized invitation routes (by invitation ID)
 router.get('/invitations/sent', FamilyController.listSentInvitations);

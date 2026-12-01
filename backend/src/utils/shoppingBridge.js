@@ -75,6 +75,14 @@ async function getDefaultUnitId(unitInput) {
 
 async function getDefaultCategoryId() {
   if (defaultCategoryIdCache != null) return defaultCategoryIdCache;
+  // Prefer the generic "Khác"/"Other" category over whatever row happens to be first.
+  const other = await query(
+    "SELECT id FROM food_categories WHERE lower(name_vi) = lower('Khác') OR lower(name_en) = 'other' ORDER BY id LIMIT 1"
+  );
+  if (other.rows[0]) {
+    defaultCategoryIdCache = other.rows[0].id;
+    return defaultCategoryIdCache;
+  }
   const any = await query('SELECT id FROM food_categories ORDER BY id LIMIT 1');
   if (any.rows[0]) {
     defaultCategoryIdCache = any.rows[0].id;
@@ -83,6 +91,18 @@ async function getDefaultCategoryId() {
   const created = await query("INSERT INTO food_categories (name_vi, name_en) VALUES ('Khác', 'Other') RETURNING id");
   defaultCategoryIdCache = created.rows[0].id;
   return defaultCategoryIdCache;
+}
+
+// Resolves a category by its Vietnamese/English name (categories are admin-managed).
+// Returns null when the name is empty or unknown so callers can fall back.
+async function getCategoryIdByName(categoryName) {
+  const raw = String(categoryName || '').trim();
+  if (!raw) return null;
+  const found = await query(
+    'SELECT id FROM food_categories WHERE lower(name_vi) = lower($1) OR lower(name_en) = lower($1) ORDER BY id LIMIT 1',
+    [raw]
+  );
+  return found.rows[0]?.id ?? null;
 }
 
 async function resolveOrCreateFood({ thuc_pham_id, food_name, unit }) {
@@ -107,5 +127,6 @@ module.exports = {
   resolveShoppingGroupId,
   getDefaultUnitId,
   getDefaultCategoryId,
+  getCategoryIdByName,
   resolveOrCreateFood,
 };

@@ -17,5 +17,11 @@ router.get('/fridge-stock-by-food', StatsController.fridgeStockByFood);
 router.get('/consumption-by-food', StatsController.consumptionByFood);
 router.get('/waste-by-food', StatsController.wasteByFood);
 router.get('/shopping-list-stats', StatsController.shoppingListStats);
+router.get('/family-activities', StatsController.familyActivities);
+
+// Notifications of the current user (no separate user notification API exists).
+router.get('/notifications', StatsController.listNotifications);
+router.patch('/notifications/read-all', StatsController.markAllNotificationsRead);
+router.patch('/notifications/:id/read', StatsController.markNotificationRead);
 
 module.exports = router;

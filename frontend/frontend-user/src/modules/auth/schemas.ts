@@ -12,7 +12,10 @@ export const registerSchema = z
   .object({
     full_name: z.string().min(1, "Họ tên là bắt buộc."),
     email: z.string().min(1, "Email là bắt buộc.").email("Email không đúng định dạng."),
-    phone: z.string().optional(),
+    phone: z
+      .string()
+      .optional()
+      .refine((value) => !value || value.trim().length >= 9, "Số điện thoại không hợp lệ."),
     password: passwordRule,
     confirm_password: z.string().min(1, "Vui lòng xác nhận mật khẩu."),
   })
@@ -20,7 +23,10 @@ export const registerSchema = z
 
 export const profileSchema = z.object({
   full_name: z.string().min(1, "Họ tên là bắt buộc."),
-  phone: z.string().min(9, "Số điện thoại không hợp lệ."),
+  phone: z
+    .string()
+    .optional()
+    .refine((value) => !value || value.trim().length >= 9, "Số điện thoại không hợp lệ."),
   email: z.string().email("Email không đúng định dạng."),
   avatar_url: z.string().optional(),
 });

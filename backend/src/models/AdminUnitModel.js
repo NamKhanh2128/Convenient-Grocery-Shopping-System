@@ -41,7 +41,7 @@ class AdminUnitModel {
 
   static async create({ name, symbol }) {
     const existing = await query(
-      `SELECT id FROM units WHERE name ILIKE $1 OR symbol ILIKE $2`,
+      `SELECT id FROM units WHERE LOWER(name) = LOWER($1) OR LOWER(symbol) = LOWER($2)`,
       [name.trim(), symbol.trim()]
     );
     if (existing.rows.length > 0) throw new Error('Đơn vị tính này đã tồn tại.');
@@ -55,10 +55,15 @@ class AdminUnitModel {
 
   static async update(id, { name, symbol }) {
     if (name || symbol) {
+      // Exact (case-insensitive) match only on the fields actually being
+      // changed. (The old ILIKE '___' placeholder was a LIKE wildcard that
+      // matched every 3-character unit name, e.g. "gói", "hộp".)
       const existing = await query(
         `SELECT id FROM units
-         WHERE (name ILIKE $1 OR symbol ILIKE $2) AND id != $3`,
-        [(name || '').trim() || '___', (symbol || '').trim() || '___', id]
+         WHERE id != $3
+           AND (($1::text IS NOT NULL AND LOWER(name) = LOWER($1::text))
+             OR ($2::text IS NOT NULL AND LOWER(symbol) = LOWER($2::text)))`,
+        [name ? name.trim() : null, symbol ? symbol.trim() : null, id]
       );
       if (existing.rows.length > 0) throw new Error('Đơn vị tính này đã tồn tại.');
     }
@@ -78,6 +83,18 @@ class AdminUnitModel {
     const refs = await query(`SELECT COUNT(*)::int AS count FROM foods WHERE unit_id = $1`, [id]);
     if (refs.rows[0]?.count > 0) {
       throw new Error('Không thể xóa đơn vị đang được sử dụng bởi thực phẩm.');
+    }
+    // units.id is also a NOT NULL FK of recipe ingredients, fridge items and
+    // shopping items — report that instead of surfacing a raw FK violation.
+    const other = await query(
+      `SELECT
+         (SELECT COUNT(*) FROM recipe_ingredients  WHERE unit_id = $1) +
+         (SELECT COUNT(*) FROM fridge_items        WHERE unit_id = $1) +
+         (SELECT COUNT(*) FROM shopping_list_items WHERE unit_id = $1) AS count`,
+      [id]
+    );
+    if (Number(other.rows[0]?.count) > 0) {
+      throw new Error('Không thể xóa đơn vị đang được sử dụng trong công thức, tủ lạnh hoặc danh sách mua sắm.');
     }
     const { rowCount } = await query('DELETE FROM units WHERE id = $1', [id]);
     if (rowCount === 0) throw new Error('Không tìm thấy đơn vị tính.');

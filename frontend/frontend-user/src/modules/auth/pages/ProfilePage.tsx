@@ -30,15 +30,23 @@ export function ProfilePage() {
   const passwordForm = useForm<PasswordValues>({ resolver: zodResolver(changePasswordSchema) });
 
   async function onSubmit(values: Values) {
-    await updateProfile(values);
-    toast.success("Đã cập nhật hồ sơ.");
+    try {
+      await updateProfile(values);
+      toast.success("Đã cập nhật hồ sơ.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Cập nhật hồ sơ thất bại.");
+    }
   }
 
   async function submitPassword(values: PasswordValues) {
-    await changePassword({ old_password: values.old_password, new_password: values.new_password });
-    passwordForm.reset();
-    setPasswordOpen(false);
-    toast.success("Đã đổi mật khẩu.");
+    try {
+      await changePassword({ old_password: values.old_password, new_password: values.new_password });
+      passwordForm.reset();
+      setPasswordOpen(false);
+      toast.success("Đã đổi mật khẩu.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Đổi mật khẩu thất bại.");
+    }
   }
 
   return (

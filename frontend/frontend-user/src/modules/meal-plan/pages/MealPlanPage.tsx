@@ -41,8 +41,8 @@ export function MealPlanPage() {
     try {
       await createShoppingFromMissing(family.family_id, user.user_id);
       toast.success("Đã tạo danh sách mua sắm từ nguyên liệu thiếu.");
-    } catch {
-      toast.error("Không thể tạo danh sách. Thử lại.");
+    } catch (err) {
+      toast.error(err instanceof Error && err.message ? err.message : "Không thể tạo danh sách. Thử lại.");
     } finally {
       setSubmitting(false);
     }
@@ -54,8 +54,8 @@ export function MealPlanPage() {
       await autoGenerateMealPlan(autoMode, autoOverwrite);
       toast.success(autoMode === "week" ? "Đã tạo kế hoạch tự động cho cả tuần." : "Đã tạo kế hoạch tự động cho hôm nay.");
       setAutoOpen(false);
-    } catch {
-      toast.error("Không thể tạo kế hoạch tự động. Thử lại.");
+    } catch (err) {
+      toast.error(err instanceof Error && err.message ? err.message : "Không thể tạo kế hoạch tự động. Thử lại.");
     } finally {
       setAutoGenerating(false);
     }

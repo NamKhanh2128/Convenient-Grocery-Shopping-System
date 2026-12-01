@@ -1,4 +1,4 @@
-import { BarChart2, Home, Refrigerator, ScrollText, ShoppingCart, UserRound } from "lucide-react";
+import { BarChart2, ChefHat, Home, Refrigerator, ScrollText, ShoppingCart, Users } from "lucide-react";
 import { NavLink } from "react-router-dom";
 
 const items = [
@@ -6,13 +6,14 @@ const items = [
   { to: "/fridge", label: "Tủ lạnh", icon: Refrigerator },
   { to: "/shopping", label: "Mua sắm", icon: ShoppingCart },
   { to: "/meal-planner", label: "Thực đơn", icon: ScrollText },
+  { to: "/recipes", label: "Công thức", icon: ChefHat },
   { to: "/statistics", label: "Thống kê", icon: BarChart2 },
-  { to: "/profile", label: "Hồ sơ", icon: UserRound },
+  { to: "/family", label: "Gia đình", icon: Users },
 ];
 
 export function BottomNav() {
   return (
-    <nav className="fixed inset-x-3 bottom-3 z-50 grid grid-cols-6 rounded-[18px] bg-white p-1.5 shadow-[0_18px_55px_rgba(37,28,52,0.25)] md:hidden">
+    <nav className="fixed inset-x-3 bottom-3 z-50 grid grid-cols-7 rounded-[18px] bg-white p-1.5 shadow-[0_18px_55px_rgba(37,28,52,0.25)] xl:hidden">
       {items.map((item) => (
         <NavLink
           key={item.to}

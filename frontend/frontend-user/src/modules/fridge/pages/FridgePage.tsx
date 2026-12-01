@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { foodLocations } from "@/shared/constants/options";
 import { daysUntil, formatDate } from "@/shared/utils/date";
+import { getErrorMessage } from "@/shared/utils/errors";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 export function FridgePage() {
@@ -91,18 +92,24 @@ export function FridgePage() {
   async function confirmDelete() {
     if (!deleteId) return;
     const deleted = items.find((item) => item.fridge_item_id === deleteId);
-    await remove(deleteId, family.family_id);
-    toast.success("Đã xóa", {
-      action: { label: "Hoàn tác", onClick: () => toast.info(`Khôi phục ${deleted?.food.food_name ?? "thực phẩm"} sẽ gọi API undo delete.`) },
-    });
+    try {
+      await remove(deleteId, family.family_id);
+      toast.success(`Đã xóa ${deleted?.food.food_name ?? "thực phẩm"}.`);
+    } catch (error) {
+      toast.error(getErrorMessage(error, "Không thể xóa thực phẩm."));
+    }
   }
 
   async function confirmBulkDelete() {
-    await removeMany(selectedIds, family.family_id);
-    const count = selectedIds.length;
-    setSelectedIds([]);
-    setDeleteMode(false);
-    toast.success(`Đã xóa ${count} thực phẩm.`);
+    try {
+      await removeMany(selectedIds, family.family_id);
+      const count = selectedIds.length;
+      setSelectedIds([]);
+      setDeleteMode(false);
+      toast.success(`Đã xóa ${count} thực phẩm.`);
+    } catch (error) {
+      toast.error(getErrorMessage(error, "Không thể xóa thực phẩm."));
+    }
   }
 
   async function confirmConsume() {
@@ -125,7 +132,7 @@ export function FridgePage() {
       );
       setConsumeId(null);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Không thể cập nhật số lượng.");
+      toast.error(getErrorMessage(error, "Không thể cập nhật số lượng."));
     }
   }
 

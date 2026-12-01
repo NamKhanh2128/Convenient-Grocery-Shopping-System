@@ -54,6 +54,29 @@ export interface ShoppingListStats {
   completionRate: number;
 }
 
+export type NotificationType = "expiration" | "meal_reminder" | "shopping_update" | "system";
+export interface UserNotification {
+  id: string;
+  type: NotificationType;
+  title: string;
+  message: string;
+  is_read: boolean;
+  related_id: string | null;
+  created_at: string;
+}
+export interface FamilyActivityRow {
+  id: string;
+  family_id: string;
+  user_id: string;
+  user_name: string | null;
+  action_type: "shopping" | "fridge" | "meal" | "recipe" | "family";
+  message: string;
+  target?: string;
+  quantity?: number;
+  created_at: string;
+  status?: string;
+}
+
 function params(familyId: string) {
   return { params: { familyGroupId: familyId } };
 }
@@ -135,5 +158,25 @@ export const statisticsApi = {
       usedCount: number;
       wastedEvents: WastedEvent[];
     }>(await apiClient.get("/stats/waste-report", params(family_id)));
+  },
+
+  async getFamilyActivities(family_id: string, limit = 10): Promise<FamilyActivityRow[]> {
+    return unwrapApiData<FamilyActivityRow[]>(
+      await apiClient.get("/stats/family-activities", { params: { familyGroupId: family_id, limit } })
+    );
+  },
+
+  async getNotifications(limit = 20): Promise<{ items: UserNotification[]; unreadCount: number }> {
+    return unwrapApiData<{ items: UserNotification[]; unreadCount: number }>(
+      await apiClient.get("/stats/notifications", { params: { limit } })
+    );
+  },
+
+  async markNotificationRead(id: string): Promise<void> {
+    await apiClient.patch(`/stats/notifications/${id}/read`);
+  },
+
+  async markAllNotificationsRead(): Promise<void> {
+    await apiClient.patch("/stats/notifications/read-all");
   },
 };

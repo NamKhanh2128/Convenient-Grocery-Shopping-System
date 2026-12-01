@@ -105,7 +105,7 @@ class AdminUserModel {
       `UPDATE users SET
          full_name   = COALESCE($1, full_name),
          email       = COALESCE($2, email),
-         phone       = COALESCE($3, phone),
+         phone       = CASE WHEN $7::boolean THEN $3 ELSE phone END,
          role        = COALESCE($4, role),
          is_locked   = COALESCE($5, is_locked),
          updated_at  = NOW()
@@ -114,10 +114,12 @@ class AdminUserModel {
       [
         full_name || null,
         email ? email.toLowerCase() : null,
-        phone || null,
+        phone ? String(phone).trim() : null,
         role ? role.toLowerCase() : null,
         is_locked === undefined ? null : Boolean(is_locked),
         id,
+        // phone omitted => keep current value; phone "" / null => clear it
+        phone !== undefined,
       ]
     );
     if (!rows[0]) throw new Error('Không tìm thấy người dùng.');
@@ -133,7 +135,9 @@ class AdminUserModel {
     }
 
     const { rows } = await query(
-      `UPDATE users SET is_locked = NOT is_locked, updated_at = NOW()
+      `UPDATE users SET is_locked = NOT is_locked,
+         failed_login_attempts = CASE WHEN is_locked THEN 0 ELSE failed_login_attempts END,
+         updated_at = NOW()
        WHERE id = $1
        RETURNING id, is_locked`,
       [id]
@@ -148,7 +152,7 @@ class AdminUserModel {
   static async resetPassword(id, new_password) {
     const password_hash = await bcrypt.hash(new_password, 10);
     const { rowCount } = await query(
-      `UPDATE users SET password_hash = $1, password_plain = $2, updated_at = NOW() WHERE id = $3`,
+      `UPDATE users SET password_hash = $1, password_plain = $2, failed_login_attempts = 0, updated_at = NOW() WHERE id = $3`,
       [password_hash, new_password, id]
     );
     if (rowCount === 0) throw new Error('Không tìm thấy người dùng.');
@@ -176,7 +180,9 @@ class AdminUserModel {
    * Bulk soft-delete users — see delete() for why this isn't a hard DELETE.
    */
   static async bulkDelete(ids, requestingAdminId) {
-    if (ids.includes(String(requestingAdminId))) {
+    // ids may arrive as numbers (admin FE sends number[]) or strings — compare
+    // as strings so the logged-in admin can never be bulk-deleted.
+    if (ids.map(String).includes(String(requestingAdminId))) {
       throw new Error('Danh sách xóa chứa tài khoản quản trị đang đăng nhập.');
     }
     await query(

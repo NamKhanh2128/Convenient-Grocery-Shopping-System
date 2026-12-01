@@ -66,7 +66,7 @@ class AdminFoodModel {
 
   static async create({ food_name, category_id, unit_id, icon }) {
     // Uniqueness check
-    const existing = await query(`SELECT id FROM foods WHERE food_name ILIKE $1`, [food_name.trim()]);
+    const existing = await query(`SELECT id FROM foods WHERE LOWER(food_name) = LOWER($1)`, [food_name.trim()]);
     if (existing.rows.length > 0) throw new Error('Tên thực phẩm đã tồn tại trong hệ thống.');
 
     const { rows } = await query(
@@ -80,7 +80,7 @@ class AdminFoodModel {
 
   static async update(id, { food_name, category_id, unit_id, icon }) {
     if (food_name) {
-      const existing = await query(`SELECT id FROM foods WHERE food_name ILIKE $1 AND id != $2`, [food_name.trim(), id]);
+      const existing = await query(`SELECT id FROM foods WHERE LOWER(food_name) = LOWER($1) AND id != $2`, [food_name.trim(), id]);
       if (existing.rows.length > 0) throw new Error('Tên thực phẩm đã tồn tại trong hệ thống.');
     }
 

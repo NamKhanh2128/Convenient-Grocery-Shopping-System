@@ -15,5 +15,6 @@ router.delete('/:listId/items', ctrl.deleteItems);
 router.patch('/:listId/items/:itemId/purchased', ctrl.recordPurchase);
 router.patch('/:listId/items/:itemId', ctrl.updateItem);
 router.patch('/:listId/complete', ctrl.completeList);
+router.patch('/:listId/cancel', ctrl.cancelList);
 
 module.exports = router;

@@ -1,4 +1,4 @@
-const { query } = require('../config/db');
+const { query, pool } = require('../config/db');
 
 // Local Y/M/D parts — avoids the UTC shift from toISOString() that rolls the
 // date back a day in timezones ahead of UTC (e.g. UTC+7).
@@ -384,7 +384,11 @@ class StatsModel {
                fi.quantity::float AS quantity,
                COALESCE(u.name, 'miếng') AS unit,
                TO_CHAR(fi.expiration_date, 'YYYY-MM-DD') AS expiry_date,
-               fi.storage_location AS location
+               CASE fi.storage_location
+                 WHEN 'freezer' THEN 'Ngăn đông'
+                 WHEN 'door' THEN 'Cánh tủ'
+                 ELSE 'Ngăn mát'
+               END AS location
         FROM fridge_items fi
         LEFT JOIN foods f ON LOWER(f.food_name) = LOWER(fi.name)
         LEFT JOIN units u ON u.id = fi.unit_id
@@ -438,6 +442,129 @@ class StatsModel {
       wastedCount,
       usedCount,
     };
+  }
+
+  // ── Family membership ──────────────────────────────────────────────────────
+  static async getUserGroupIds(userId) {
+    const { rows } = await query(
+      `SELECT group_id FROM group_members WHERE user_id = $1 ORDER BY joined_at ASC, id ASC`,
+      [Number(userId)]
+    );
+    return rows.map((r) => Number(r.group_id));
+  }
+
+  // ── Family activity timeline ───────────────────────────────────────────────
+  static async getFamilyActivities(familyId, limit = 10) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 10, 1), 100);
+    const { rows } = await query(`
+      SELECT fa.id, fa.family_id, fa.user_id, fa.action_type, fa.message, fa.target,
+             fa.quantity, fa.created_at, u.full_name AS user_name
+      FROM family_activities fa
+      LEFT JOIN users u ON u.id = fa.user_id
+      WHERE fa.family_id = $1
+      ORDER BY fa.created_at DESC, fa.id DESC
+      LIMIT $2
+    `, [Number(familyId), safeLimit]);
+
+    return rows.map((r) => ({
+      id: String(r.id),
+      family_id: String(r.family_id),
+      user_id: r.user_id != null ? String(r.user_id) : '',
+      user_name: r.user_name || null,
+      action_type: r.action_type,
+      message: r.message,
+      target: r.target || undefined,
+      quantity: r.quantity != null ? Number(r.quantity) : undefined,
+      created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+      status: 'done',
+    }));
+  }
+
+  // ── Notifications (current user) ───────────────────────────────────────────
+  // Creates one 'expiration' notification per fridge item of the user's family
+  // that expires within `days` days (or already expired), if the user does not
+  // already have one for that item. Idempotent.
+  static async syncExpiryNotifications(userId, familyId, days = 3) {
+    if (!familyId) return;
+    const userIds = await this.getFamilyUserIds(familyId);
+    if (userIds.length === 0) return;
+    // Serialize per user: the dropdown can request the list twice at once
+    // (StrictMode double effect, open + poll), and two concurrent
+    // INSERT ... WHERE NOT EXISTS would both insert the same alert.
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock($1, $2)', [742001, Number(userId)]);
+      await client.query(`
+      INSERT INTO notifications (user_id, type, title, message, related_id)
+      SELECT $1, 'expiration',
+             CASE WHEN fi.expiration_date < CURRENT_DATE THEN 'Thực phẩm đã hết hạn'
+                  ELSE 'Thực phẩm sắp hết hạn' END,
+             CASE WHEN fi.expiration_date < CURRENT_DATE
+                    THEN fi.name || ' đã hết hạn từ ngày ' || TO_CHAR(fi.expiration_date, 'DD/MM/YYYY') || '.'
+                  WHEN fi.expiration_date = CURRENT_DATE
+                    THEN fi.name || ' hết hạn hôm nay.'
+                  ELSE fi.name || ' sẽ hết hạn sau ' || (fi.expiration_date - CURRENT_DATE) || ' ngày (' || TO_CHAR(fi.expiration_date, 'DD/MM/YYYY') || ').'
+             END,
+             fi.id
+      FROM fridge_items fi
+      WHERE fi.user_id = ANY($2)
+        AND fi.expiration_date IS NOT NULL
+        AND fi.expiration_date <= CURRENT_DATE + ($3::int)
+        AND NOT EXISTS (
+          SELECT 1 FROM notifications n
+          WHERE n.user_id = $1 AND n.type = 'expiration' AND n.related_id = fi.id
+        )
+    `, [Number(userId), userIds, Number(days) || 3]);
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  static async listNotifications(userId, limit = 20) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 20, 1), 100);
+    const [listRes, unreadRes] = await Promise.all([
+      query(`
+        SELECT id, user_id, type, title, message, is_read, related_id, created_at
+        FROM notifications
+        WHERE user_id = $1
+        ORDER BY is_read ASC, created_at DESC, id DESC
+        LIMIT $2
+      `, [Number(userId), safeLimit]),
+      query(`SELECT COUNT(*)::int AS total FROM notifications WHERE user_id = $1 AND is_read = FALSE`, [Number(userId)]),
+    ]);
+    return {
+      items: listRes.rows.map((r) => ({
+        id: String(r.id),
+        type: r.type,
+        title: r.title,
+        message: r.message,
+        is_read: Boolean(r.is_read),
+        related_id: r.related_id != null ? String(r.related_id) : null,
+        created_at: r.created_at instanceof Date ? r.created_at.toISOString() : String(r.created_at),
+      })),
+      unreadCount: unreadRes.rows[0]?.total ?? 0,
+    };
+  }
+
+  static async markNotificationRead(userId, notificationId) {
+    const { rowCount } = await query(
+      `UPDATE notifications SET is_read = TRUE WHERE id = $1 AND user_id = $2`,
+      [Number(notificationId), Number(userId)]
+    );
+    return rowCount > 0;
+  }
+
+  static async markAllNotificationsRead(userId) {
+    const { rowCount } = await query(
+      `UPDATE notifications SET is_read = TRUE WHERE user_id = $1 AND is_read = FALSE`,
+      [Number(userId)]
+    );
+    return rowCount;
   }
 }
 

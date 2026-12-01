@@ -19,6 +19,9 @@ import {
   CheckCircle2,
   Layers,
   Ruler,
+  FolderTree,
+  CalendarDays,
+  ShoppingCart,
 } from "lucide-react";
 import { useAdminAuthStore } from "@/store/authStore";
 import { useT } from "@/store/languageStore";
@@ -36,6 +39,9 @@ const navItems: { to: string; labelKey: TranslationKey; icon: React.ElementType 
   { to: "/foods", labelKey: "navigation.foods", icon: UtensilsCrossed },
   { to: "/units", labelKey: "navigation.units", icon: Ruler },
   { to: "/recipes", labelKey: "navigation.recipes", icon: BookOpen },
+  { to: "/recipe-categories", labelKey: "navigation.recipeCategories", icon: FolderTree },
+  { to: "/meal-plans", labelKey: "navigation.mealPlans", icon: CalendarDays },
+  { to: "/shopping-lists", labelKey: "navigation.shoppingLists", icon: ShoppingCart },
   { to: "/notifications", labelKey: "navigation.notifications", icon: BellDot },
   { to: "/settings", labelKey: "navigation.settings", icon: Settings },
 ];

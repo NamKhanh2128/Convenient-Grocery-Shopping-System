@@ -15,11 +15,13 @@ import { Button } from "@/components/ui/button";
 const STATUS_LABELS: Record<string, string> = {
   active: "Đang thực hiện",
   completed: "Hoàn thành",
+  cancelled: "Đã hủy",
 };
 
 const STATUS_COLORS: Record<string, string> = {
   active: "bg-blue-500/10 text-blue-600 border-blue-500/20",
   completed: "bg-emerald-500/10 text-emerald-600 border-emerald-500/20",
+  cancelled: "bg-slate-500/10 text-slate-600 border-slate-500/20",
 };
 
 const LIST_TYPE_LABELS: Record<string, string> = {
@@ -121,6 +123,7 @@ export function ShoppingListPage() {
         { label: "Tất cả trạng thái", value: "ALL" },
         { label: "Đang thực hiện", value: "active" },
         { label: "Hoàn thành", value: "completed" },
+        { label: "Đã hủy", value: "cancelled" },
       ],
     },
   ];

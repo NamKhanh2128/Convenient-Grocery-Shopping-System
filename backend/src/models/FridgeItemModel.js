@@ -64,27 +64,32 @@ function isNumericId(value) {
   return /^\d+$/.test(String(value ?? ''));
 }
 
-function normalizeText(value) {
-  return String(value || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
+// Keep Vietnamese diacritics when matching: stripping them made "cà" (tomato)
+// collide with "cá" (fish), so "Cà chua" was suggested for the freezer.
+function toWords(value) {
+  return ` ${String(value || '').normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+}
+
+const STORAGE_RULES = [
+  { location: 'Ngăn mát', reason: 'Sữa, trứng và đậu phụ nên bảo quản ngăn mát.', keywords: ['sữa', 'trứng', 'đậu phụ', 'đậu hũ', 'phô mai', 'bơ'] },
+  { location: 'Kệ thường', reason: 'Nhóm thực phẩm khô/gia vị nên để nơi khô ráo, thoáng mát.', keywords: ['gạo', 'mì', 'bánh phở', 'bún khô', 'muối', 'đường', 'nước mắm', 'tỏi', 'gừng', 'khoai tây', 'hành tây', 'gia vị', 'đồ khô'] },
+  { location: 'Ngăn đông', reason: 'Nhóm thịt/cá/hải sản nên để ngăn đông.', keywords: ['thịt', 'cá', 'hải sản', 'tôm', 'mực', 'cua', 'bò viên', 'xúc xích', 'giò'] },
+  { location: 'Ngăn mát', reason: 'Nhóm rau củ, trái cây dùng sớm phù hợp ngăn mát.', keywords: ['rau', 'cải', 'cà chua', 'cà rốt', 'hành lá', 'củ', 'quả', 'trái cây', 'táo', 'chuối', 'nho', 'cam'] },
+];
+
+function matchRule(text) {
+  const words = toWords(text);
+  if (!words.trim()) return null;
+  return STORAGE_RULES.find((rule) => rule.keywords.some((kw) => words.includes(` ${kw} `))) || null;
 }
 
 function suggestStorageLocation(name, categoryName) {
-  const n = normalizeText(name);
-  const cName = normalizeText(categoryName);
-  const hasKeyword = (keywords) => keywords.some((kw) => n.includes(kw) || cName.includes(kw));
-
-  if (hasKeyword(['thit', 'ca', 'hai san', 'tom', 'muc', 'bo vien', 'xuc xich'])) {
-    return { location: 'Ngăn đông', reason: 'Nhóm thịt/cá/hải sản nên để ngăn đông.', confidence: 'high' };
-  }
-  if (hasKeyword(['rau', 'cu', 'qua', 'trai cay', 'sua', 'trung', 'dau hu'])) {
-    return { location: 'Ngăn mát', reason: 'Nhóm rau củ, sữa và thực phẩm dùng sớm phù hợp ngăn mát.', confidence: 'high' };
-  }
-  if (hasKeyword(['gia vi', 'hanh', 'toi', 'khoai', 'gao', 'mi'])) {
-    return { location: 'Kệ thường', reason: 'Nhóm thực phẩm khô nên để nơi khô ráo.', confidence: 'medium' };
-  }
+  // Food name is more specific than its category ("Khoai tây" is in "Rau củ"
+  // but keeps best on a dry shelf), so try it first, then fall back to category.
+  const byName = matchRule(name);
+  if (byName) return { location: byName.location, reason: byName.reason, confidence: 'high' };
+  const byCategory = matchRule(categoryName);
+  if (byCategory) return { location: byCategory.location, reason: byCategory.reason, confidence: 'medium' };
   return { location: DEFAULT_LOCATION, reason: 'Chưa có rule đặc thù, ưu tiên ngăn mát.', confidence: 'low' };
 }
 
@@ -122,7 +127,7 @@ function mapRow(row, familyKey = null) {
 const BASE_SELECT = `
   fi.${c.itemId} AS id,
   fi.${c.userId} AS user_id,
-  NULL::int AS food_id,
+  (SELECT f.id FROM ${t.food} f WHERE lower(f.food_name) = lower(fi.${c.itemName}) ORDER BY f.id LIMIT 1) AS food_id,
   fi.${c.itemName} AS food_name,
   fi.${c.quantity} AS quantity,
   fi.${c.unitId} AS unit_id,
@@ -167,7 +172,11 @@ class FridgeItemModel {
       [Number(familyGroupId)]
     );
     const ids = rows.map((row) => Number(row.user_id)).filter(Boolean);
-    return ids.length ? ids : [Number(userId)].filter(Boolean);
+    // Only widen to the whole family when the caller actually belongs to it —
+    // otherwise (e.g. a user with no family that auth defaulted to group 1)
+    // they must only see their own items.
+    if (!ids.includes(Number(userId))) return [Number(userId)].filter(Boolean);
+    return ids;
   }
 
   // Checks for an exact existing match first since units are admin-extensible
@@ -193,7 +202,8 @@ class FridgeItemModel {
 
   static async findCategoryId(categoryId) {
     if (categoryId && isNumericId(categoryId)) return Number(categoryId);
-    const any = await query(`SELECT id FROM ${t.category} ORDER BY id LIMIT 1`);
+    // Unknown category -> the "Khác" (Other) bucket, not whichever row has the lowest id ("Rau củ").
+    const any = await query(`SELECT id FROM ${t.category} ORDER BY (lower(name_vi) = lower('Khác')) DESC, id LIMIT 1`);
     if (any.rows[0]) return any.rows[0].id;
     const created = await query(
       `INSERT INTO ${t.category} (name_vi, name_en, description) VALUES ('Khác', 'Other', 'Default category') RETURNING id`
@@ -308,20 +318,21 @@ class FridgeItemModel {
     const offset = (page - 1) * limit;
     const sortBy = SORT_COLUMNS[filters.sortBy] || SORT_COLUMNS.expiryDate;
     const sortOrder = filters.sortOrder === 'desc' ? 'DESC' : 'ASC';
-    const params = [userIds, filters.search || null, filters.categoryId && isNumericId(filters.categoryId) ? Number(filters.categoryId) : null, Boolean(filters.expiringSoon)];
+    const params = [userIds, filters.search || null, filters.categoryId && isNumericId(filters.categoryId) ? Number(filters.categoryId) : null, Boolean(filters.expiringSoon), filters.storageLocation ? toDbStorage(filters.storageLocation) : null];
 
     const whereSql = `
       fi.${c.userId} = ANY($1::int[])
       AND ($2::text IS NULL OR fi.${c.itemName} ILIKE '%' || $2 || '%')
       AND ($3::int IS NULL OR fi.${c.categoryId} = $3)
       AND ($4::boolean = FALSE OR fi.${c.expiry} <= CURRENT_DATE + INTERVAL '3 days')
+      AND ($5::text IS NULL OR fi.${c.storageLocation} = $5)
     `;
 
     const listResult = await query(
       `SELECT ${BASE_SELECT} ${BASE_FROM}
        WHERE ${whereSql}
        ORDER BY ${sortBy} ${sortOrder}
-       LIMIT $5 OFFSET $6`,
+       LIMIT $6 OFFSET $7`,
       [...params, limit, offset]
     );
     const countResult = await query(`SELECT COUNT(*)::int AS total ${BASE_FROM} WHERE ${whereSql}`, params);
@@ -346,6 +357,9 @@ class FridgeItemModel {
   }
 
   static async findById(id, userId, familyGroupId = null) {
+    // Non-numeric / out-of-int4-range ids can't exist — treat as not found
+    // instead of letting Postgres throw (which surfaced as a 500).
+    if (!isNumericId(id) || Number(id) > 2147483647) return null;
     const userIds = await this.getFamilyUserIds(userId, familyGroupId);
     const result = await query(
       `SELECT ${BASE_SELECT} ${BASE_FROM}
@@ -408,9 +422,22 @@ class FridgeItemModel {
       params.push(await this.findUnitId(data.unit));
       index += 1;
     }
-    if (data.categoryId !== undefined) {
+    // A null/empty categoryId means "not specified" — previously it fell
+    // through to findCategoryId() and reset every edited item to the first
+    // category. When the food itself changes, follow the catalog food's category.
+    let nextCategoryId = null;
+    if (data.categoryId !== undefined && data.categoryId !== null && isNumericId(data.categoryId)) {
+      nextCategoryId = Number(data.categoryId);
+    } else if (data.name !== undefined && String(data.name).trim().toLowerCase() !== String(existing.name || '').toLowerCase()) {
+      const food = await query(
+        `SELECT category_id FROM ${t.food} WHERE lower(food_name) = lower($1) LIMIT 1`,
+        [String(data.name).trim()]
+      );
+      nextCategoryId = food.rows[0]?.category_id || null;
+    }
+    if (nextCategoryId) {
       fields.push(`category_id = $${index}`);
-      params.push(await this.findCategoryId(data.categoryId));
+      params.push(nextCategoryId);
       index += 1;
     }
     if (fields.length) {
@@ -428,7 +455,7 @@ class FridgeItemModel {
     return this.withTransaction(async (client) => {
       const foodId = await this.resolveFoodIdByName(existing.name, client);
       await this.recordUsageEvent({
-        userId: existing.addedBy.id || userId,
+        userId: userId || existing.addedBy.id,
         foodId,
         fridgeItemId: Number(id),
         eventType: 'wasted',
@@ -453,7 +480,7 @@ class FridgeItemModel {
       for (const row of rows) {
         const foodId = await this.resolveFoodIdByName(row.name, client);
         await this.recordUsageEvent({
-          userId: row.user_id,
+          userId: userId || row.user_id,
           foodId,
           fridgeItemId: row.id,
           eventType: 'wasted',
@@ -496,7 +523,7 @@ class FridgeItemModel {
 
       const foodId = await this.resolveFoodIdByName(existing.name, client);
       await this.recordUsageEvent({
-        userId: existing.addedBy.id || userId,
+        userId: userId || existing.addedBy.id,
         foodId,
         fridgeItemId: Number(id),
         eventType: 'used',
@@ -533,7 +560,7 @@ class FridgeItemModel {
   static async findForExport(userId, familyGroupId = null) {
     const userIds = await this.getFamilyUserIds(userId, familyGroupId);
     const result = await query(
-      `SELECT fi.name, fi.quantity, COALESCE(u.symbol, u.name, '') AS unit,
+      `SELECT fi.name, fi.quantity, COALESCE(u.name, u.symbol, '') AS unit,
               fi.expiration_date AS expiry_date, fc.name_vi AS category_name,
               fi.storage_location, fi.added_at AS created_at
        FROM ${t.item} fi
@@ -543,7 +570,7 @@ class FridgeItemModel {
        ORDER BY fi.expiration_date ASC, fi.name ASC`,
       [userIds]
     );
-    return result.rows;
+    return result.rows.map((row) => ({ ...row, storage_location: toVnStorage(row.storage_location) }));
   }
 
   static async findAvailableIngredients(userId, familyGroupId = null) {

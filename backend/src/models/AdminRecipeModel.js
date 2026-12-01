@@ -74,7 +74,7 @@ class AdminRecipeModel {
 
   static async create({ name_vi, name_en, description, instructions, prep_time, cook_time, servings, is_public, created_by, image_url, ingredients }) {
     // Uniqueness check
-    const existing = await query(`SELECT id FROM recipes WHERE name_vi ILIKE $1`, [name_vi.trim()]);
+    const existing = await query(`SELECT id FROM recipes WHERE LOWER(name_vi) = LOWER($1)`, [name_vi.trim()]);
     if (existing.rows.length > 0) throw new Error('Công thức món ăn này đã tồn tại.');
 
     const client = await pool.connect();
@@ -114,7 +114,7 @@ class AdminRecipeModel {
 
   static async update(id, { name_vi, name_en, description, instructions, prep_time, cook_time, servings, is_public, created_by, image_url, ingredients }) {
     if (name_vi) {
-      const existing = await query(`SELECT id FROM recipes WHERE name_vi ILIKE $1 AND id != $2`, [name_vi.trim(), id]);
+      const existing = await query(`SELECT id FROM recipes WHERE LOWER(name_vi) = LOWER($1) AND id != $2`, [name_vi.trim(), id]);
       if (existing.rows.length > 0) throw new Error('Công thức món ăn này đã tồn tại.');
     }
 
@@ -126,28 +126,31 @@ class AdminRecipeModel {
         `UPDATE recipes SET
            name_vi      = COALESCE($1, name_vi),
            name_en      = COALESCE($2, name_en),
-           description  = COALESCE($3, description),
+           description  = CASE WHEN $12::boolean THEN $3 ELSE description END,
            instructions = COALESCE($4, instructions),
            prep_time    = COALESCE($5, prep_time),
            cook_time    = COALESCE($6, cook_time),
            servings     = COALESCE($7, servings),
            is_public    = COALESCE($8, is_public),
            created_by   = COALESCE($9, created_by),
-           image_url    = COALESCE($10, image_url),
+           image_url    = CASE WHEN $13::boolean THEN $10 ELSE image_url END,
            updated_at   = NOW()
          WHERE id = $11`,
         [
           name_vi ? name_vi.trim() : null,
           name_en ? name_en.trim() : null,
-          description ?? null,
+          description ? String(description) : null,
           instructions ?? null,
           prep_time !== undefined && prep_time !== null ? Number(prep_time) : null,
           cook_time !== undefined && cook_time !== null ? Number(cook_time) : null,
           servings !== undefined && servings !== null ? Number(servings) : null,
           is_public !== undefined ? Boolean(is_public) : null,
           created_by !== undefined && created_by !== null ? Number(created_by) : null,
-          image_url !== undefined && image_url !== null ? String(image_url).trim() : null,
+          image_url ? String(image_url).trim() : null,
           id,
+          // omitted => keep current value; "" / null => clear
+          description !== undefined,
+          image_url !== undefined,
         ]
       );
       if (rowCount === 0) throw new Error('Không tìm thấy công thức.');

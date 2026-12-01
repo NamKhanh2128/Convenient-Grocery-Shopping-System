@@ -26,6 +26,7 @@ export type RecipeDetail = Recipe & {
   loai_quyen?: "SYSTEM" | "PRIVATE" | "FAMILY";
   danh_muc_id?: string | null;
   danh_muc_ten?: string | null;
+  owner_id?: string | null;
   khau_phan?: number;
   ingredient_count?: number;
   cook_count?: number;
@@ -36,6 +37,7 @@ export type RecipeListFilters = {
   search?: string;
   timeTag?: string;
   privacy?: string;
+  categoryId?: string;
 };
 
 type BackendIngredient = {
@@ -60,6 +62,7 @@ type BackendRecipe = {
   hinh_anh_url: string;
   loai_quyen: "SYSTEM" | "PRIVATE" | "FAMILY";
   danh_muc: { id: string; ten: string | null } | null;
+  nguoi_tao_id?: string | null;
   da_yeu_thich?: boolean;
   ingredient_count?: number;
   cook_count?: number;
@@ -98,6 +101,16 @@ type MissingResponse = {
   }>;
   available_food_ids: string[];
 };
+
+// Surfaces the backend's Vietnamese message (e.g. 403 "Bạn chỉ có thể sửa/xóa...")
+// instead of axios' generic "Request failed with status code ...".
+async function withApiError<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (error) {
+    throw new Error(extractApiError(error));
+  }
+}
 
 function extractApiError(error: unknown): string {
   if (error && typeof error === "object" && "response" in error) {
@@ -141,6 +154,7 @@ function toRecipeDetail(recipe: BackendRecipe | null | undefined): RecipeDetail 
     loai_quyen: recipe.loai_quyen,
     danh_muc_id: recipe.danh_muc?.id ?? null,
     danh_muc_ten: recipe.danh_muc?.ten ?? null,
+    owner_id: recipe.nguoi_tao_id ?? null,
     ingredients: (recipe.nguyen_lieu || []).map((item) => {
       const foodId = item.thuc_pham_id || `food-${item.id}`;
       const foodName = item.ten_thuc_pham || item.ten_nguyen_lieu;
@@ -152,7 +166,7 @@ function toRecipeDetail(recipe: BackendRecipe | null | undefined): RecipeDetail 
         food: {
           food_id: foodId,
           food_name: foodName,
-          category: toFoodCategory(recipe.danh_muc?.ten),
+          category: toFoodCategory(null),
           unit: toFoodUnit(item.don_vi),
           icon: "🍽️",
         },
@@ -177,6 +191,7 @@ function buildListParams(
   if (filters?.search?.trim()) params.search = filters.search.trim();
   if (filters?.timeTag && filters.timeTag !== "all") params.timeTag = filters.timeTag;
   if (filters?.privacy && filters.privacy !== "all") params.privacy = filters.privacy;
+  if (filters?.categoryId && filters.categoryId !== "all") params.categoryId = filters.categoryId;
   if (options?.lite !== false) params.lite = "true";
   return { params };
 }
@@ -188,9 +203,9 @@ export const recipeApi = {
     familyId?: string,
     filters?: RecipeListFilters,
   ): Promise<{ recipes: RecipeDetail[]; categories: Array<{ id: string; ten: string }> }> {
-    const data = unwrapApiData<ListResponse>(
+    const data = await withApiError(async () => unwrapApiData<ListResponse>(
       await apiClient.get("/recipes", buildListParams(familyId, filters, { lite: true })),
-    );
+    ));
     return {
       recipes: data.recipes.map(toRecipeDetail),
       categories: data.categories,
@@ -198,23 +213,23 @@ export const recipeApi = {
   },
 
   async list(familyId?: string, filters?: RecipeListFilters, options?: { lite?: boolean }): Promise<RecipeDetail[]> {
-    const data = unwrapApiData<ListResponse>(
+    const data = await withApiError(async () => unwrapApiData<ListResponse>(
       await apiClient.get("/recipes", buildListParams(familyId, filters, options)),
-    );
+    ));
     return data.recipes.map(toRecipeDetail);
   },
 
   async listPublic(): Promise<RecipeDetail[]> {
-    const data = unwrapApiData<ListResponse>(
+    const data = await withApiError(async () => unwrapApiData<ListResponse>(
       await apiClient.get("/recipes/public", { params: { lite: "true" } }),
-    );
+    ));
     return data.recipes.map(toRecipeDetail);
   },
 
   async listFavorites(familyId?: string): Promise<RecipeDetail[]> {
-    const data = unwrapApiData<{ recipes: BackendRecipe[] }>(
+    const data = await withApiError(async () => unwrapApiData<{ recipes: BackendRecipe[] }>(
       await apiClient.get("/recipes/favorites", familyId ? { params: { familyGroupId: familyId } } : {}),
-    );
+    ));
     return data.recipes.map(toRecipeDetail);
   },
 
@@ -233,18 +248,18 @@ export const recipeApi = {
   },
 
   async detail(recipe_id: string, familyId?: string): Promise<RecipeDetail> {
-    const data = unwrapApiData<DetailResponse>(
+    const data = await withApiError(async () => unwrapApiData<DetailResponse>(
       await apiClient.get(`/recipes/${recipe_id}`, familyId ? { params: { familyGroupId: familyId } } : {}),
-    );
+    ));
     return toRecipeDetail(data.recipe);
   },
 
   async suggestions(family_id: string): Promise<RecipeSuggestion[]> {
-    const data = unwrapApiData<SuggestResponse>(
+    const data = await withApiError(async () => unwrapApiData<SuggestResponse>(
       await apiClient.get("/recipes/suggest/from-fridge", {
         params: { familyGroupId: family_id, limit: 15 },
       }),
-    );
+    ));
     return data.suggestions.map((item) => ({
       recipe: toRecipe(item.recipe),
       available_food_ids: item.available_food_ids,
@@ -262,11 +277,11 @@ export const recipeApi = {
   },
 
   async getMissing(recipeId: string, familyId: string) {
-    const data = unwrapApiData<MissingResponse>(
+    const data = await withApiError(async () => unwrapApiData<MissingResponse>(
       await apiClient.get(`/recipes/${recipeId}/missing-ingredients`, {
         params: { familyGroupId: familyId },
       }),
-    );
+    ));
     return {
       recipe: toRecipeDetail(data.recipe),
       available_food_ids: data.available_food_ids || [],
@@ -297,9 +312,9 @@ export const recipeApi = {
     },
     familyId?: string,
   ): Promise<RecipeDetail> {
-    const data = unwrapApiData<DetailResponse>(
+    const data = await withApiError(async () => unwrapApiData<DetailResponse>(
       await apiClient.post("/recipes", { ...payload, familyGroupId: familyId }),
-    );
+    ));
     return toRecipeDetail(data.recipe);
   },
 
@@ -318,24 +333,26 @@ export const recipeApi = {
     }>,
     familyId?: string,
   ): Promise<RecipeDetail> {
-    const data = unwrapApiData<DetailResponse>(
+    const data = await withApiError(async () => unwrapApiData<DetailResponse>(
       await apiClient.put(`/recipes/${id}`, { ...payload, familyGroupId: familyId }),
-    );
+    ));
     return toRecipeDetail(data.recipe);
   },
 
   async remove(id: string, familyId?: string): Promise<void> {
-    unwrapApiData(
+    await withApiError(async () => unwrapApiData(
       await apiClient.delete(`/recipes/${id}`, familyId ? { params: { familyGroupId: familyId } } : {}),
-    );
+    ));
   },
 
   async toggleFavorite(id: string, favorite: boolean): Promise<void> {
-    if (favorite) {
-      unwrapApiData(await apiClient.post(`/recipes/${id}/favorite`));
-    } else {
-      unwrapApiData(await apiClient.delete(`/recipes/${id}/favorite`));
-    }
+    await withApiError(async () => {
+      if (favorite) {
+        unwrapApiData(await apiClient.post(`/recipes/${id}/favorite`));
+      } else {
+        unwrapApiData(await apiClient.delete(`/recipes/${id}/favorite`));
+      }
+    });
   },
 
   async markCooked(family_id: string, recipe_id: string): Promise<void> {

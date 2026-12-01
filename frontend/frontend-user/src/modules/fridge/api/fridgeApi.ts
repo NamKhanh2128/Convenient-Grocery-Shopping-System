@@ -41,7 +41,7 @@ type StorageSuggestionResponse = {
 
 function validateInventoryPayload(
   payload: { food_id?: string; quantity?: number; expiry_date?: string; location?: string },
-  options: { allowZero?: boolean } = {},
+  options: { allowZero?: boolean; allowedExpiry?: string } = {},
 ) {
   if (!payload.food_id || payload.quantity === undefined || !payload.expiry_date || !payload.location) {
     throw new Error("Vui lòng nhập đầy đủ thông tin thực phẩm.");
@@ -49,11 +49,16 @@ function validateInventoryPayload(
   if (!Number.isFinite(payload.quantity) || payload.quantity < 0 || (!options.allowZero && payload.quantity === 0)) {
     throw new Error(options.allowZero ? "Số lượng không được âm." : "Số lượng phải lớn hơn 0.");
   }
-  if (payload.expiry_date < todayIso()) throw new Error("Ngày hết hạn không hợp lệ.");
+  if (payload.expiry_date < todayIso() && payload.expiry_date !== options.allowedExpiry) {
+    throw new Error("Ngày hết hạn không hợp lệ.");
+  }
 }
 
 function toFridgeRow(item: BackendFridgeItem, family_id: string): FridgeRow {
-  const food_id = item.foodId || item.id;
+  // Backend resolves foodId from the foods catalog by name. Items with no
+  // catalog match get a name-based key (never the fridge row id, which could
+  // collide with a real food id and break grouping / edit preselection).
+  const food_id = item.foodId || `name:${item.name.trim().toLowerCase()}`;
   const categoryName = (item.category?.name || "Khác") as FoodCategory;
   const unit = normalizeFoodUnit(item.unit);
   const location = item.storageLocation as FoodLocation;
@@ -98,18 +103,18 @@ function toCreateBody(
   };
 }
 
+// `food` is only passed when the user picked a different food: then name/unit
+// follow the catalog. Otherwise keep the row's own name/unit (the catalog's
+// default unit may differ, e.g. 500 "g" Thịt bò must not become 500 "kg").
 function toUpdateBody(
   payload: Omit<FridgeItem, "fridge_item_id" | "family_id">,
-  food: Food,
+  food: Food | null,
 ) {
   return {
-    name: food.food_name,
+    ...(food ? { name: food.food_name, unit: food.unit } : {}),
     quantity: payload.quantity,
-    unit: food.unit,
     expiryDate: payload.expiry_date,
     storageLocation: payload.location,
-    foodId: payload.food_id,
-    categoryId: null,
   };
 }
 
@@ -151,9 +156,11 @@ export const fridgeApi = {
     fridge_item_id: string,
     payload: Omit<FridgeItem, "fridge_item_id" | "family_id">,
     family_id?: string,
+    current?: FridgeRow,
   ): Promise<FridgeItem> {
-    validateInventoryPayload({ ...payload, food_id: payload.food_id }, { allowZero: true });
-    const food = await resolveFood(payload.food_id);
+    validateInventoryPayload(payload, { allowedExpiry: current?.expiry_date });
+    const foodChanged = !current || current.food_id !== payload.food_id;
+    const food = foodChanged ? await resolveFood(payload.food_id) : null;
     const data = unwrapApiData<ItemResponse>(
       await apiClient.put(`/fridge/items/${fridge_item_id}`, toUpdateBody(payload, food)),
     );

@@ -41,7 +41,7 @@ class AdminFoodCategoryModel {
 
   static async create({ name_vi, name_en, description }) {
     const existing = await query(
-      `SELECT id FROM food_categories WHERE name_vi ILIKE $1 OR name_en ILIKE $2`,
+      `SELECT id FROM food_categories WHERE LOWER(name_vi) = LOWER($1) OR LOWER(name_en) = LOWER($2)`,
       [name_vi.trim(), (name_en || name_vi).trim()]
     );
     if (existing.rows.length > 0) throw new Error('Danh mục thực phẩm này đã tồn tại.');
@@ -57,10 +57,14 @@ class AdminFoodCategoryModel {
 
   static async update(id, { name_vi, name_en, description }) {
     if (name_vi || name_en) {
+      // Exact (case-insensitive) match on the fields being changed only. The
+      // old ILIKE '___' placeholder matched every 3-character name.
       const existing = await query(
         `SELECT id FROM food_categories
-         WHERE (name_vi ILIKE $1 OR name_en ILIKE $2) AND id != $3`,
-        [(name_vi || '').trim() || '___', (name_en || name_vi || '').trim() || '___', id]
+         WHERE id != $3
+           AND (($1::text IS NOT NULL AND LOWER(name_vi) = LOWER($1::text))
+             OR ($2::text IS NOT NULL AND LOWER(name_en) = LOWER($2::text)))`,
+        [name_vi ? name_vi.trim() : null, name_en ? name_en.trim() : null, id]
       );
       if (existing.rows.length > 0) throw new Error('Danh mục thực phẩm này đã tồn tại.');
     }
@@ -69,13 +73,15 @@ class AdminFoodCategoryModel {
       `UPDATE food_categories SET
          name_vi = COALESCE($1, name_vi),
          name_en = COALESCE($2, name_en),
-         description = COALESCE($3, description)
+         description = CASE WHEN $5::boolean THEN $3 ELSE description END
        WHERE id = $4`,
       [
         name_vi ? name_vi.trim() : null,
         name_en ? name_en.trim() : null,
-        description ?? null,
+        description ? String(description).trim() : null,
         id,
+        // description omitted => keep; "" / null => clear
+        description !== undefined,
       ]
     );
     if (rowCount === 0) throw new Error('Không tìm thấy danh mục thực phẩm.');
@@ -87,6 +93,18 @@ class AdminFoodCategoryModel {
     if (refs.rows[0]?.count > 0) {
       throw new Error('Không thể xóa danh mục đang được sử dụng bởi thực phẩm.');
     }
+    // fridge_items / shopping_list_items reference category_id NOT NULL.
+    const other = await query(
+      `SELECT
+         (SELECT COUNT(*) FROM fridge_items        WHERE category_id = $1) +
+         (SELECT COUNT(*) FROM shopping_list_items WHERE category_id = $1) AS count`,
+      [id]
+    );
+    if (Number(other.rows[0]?.count) > 0) {
+      throw new Error('Không thể xóa danh mục đang được sử dụng trong tủ lạnh hoặc danh sách mua sắm.');
+    }
+    // recipe_ingredients.category_id is nullable — detach instead of blocking.
+    await query(`UPDATE recipe_ingredients SET category_id = NULL WHERE category_id = $1`, [id]);
     const { rowCount } = await query('DELETE FROM food_categories WHERE id = $1', [id]);
     if (rowCount === 0) throw new Error('Không tìm thấy danh mục thực phẩm.');
   }

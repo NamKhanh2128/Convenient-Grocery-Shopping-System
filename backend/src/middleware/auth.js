@@ -65,11 +65,9 @@ async function enrichJwtUser(decoded) {
   if (!family_id && user_id) {
     family_id = await ShoppingModel.getUserFamilyId(user_id);
   }
-  if (!family_id) {
-    const giaDinhId = await FridgeItemModel.resolveGiaDinhId('family-1');
-    family_id = await bridge.resolveShoppingGroupId(String(giaDinhId));
-  }
-  const gia_dinh_id = await FridgeItemModel.resolveGiaDinhId(family_id);
+  // A user without a family has no family context — never fall back to
+  // another family's group (that previously leaked family 1's data).
+  const gia_dinh_id = family_id ? await FridgeItemModel.resolveGiaDinhId(family_id) : null;
   const user = {
     ...decoded,
     user_id,
@@ -78,6 +76,9 @@ async function enrichJwtUser(decoded) {
     family_group_id: family_id,
     gia_dinh_id,
   };
+  // Don't cache "no family": a user who just created/joined a family must get
+  // that family on the very next request (fridge scoping relies on it).
+  if (!family_id) return user;
   return setCachedUser(jwtUserCache, cacheKey, user);
 }
 
@@ -117,4 +118,13 @@ function authRequired(req, res, next) {
   }
 }
 
-module.exports = { authRequired };
+// Called after family membership changes (create / join / leave / remove), so
+// the next request re-resolves family_id instead of serving a stale cached one
+// for up to AUTH_USER_CACHE_TTL_MS (e.g. a user who just created a family still
+// looked family-less).
+function clearUserCache() {
+  mockUserCache.clear();
+  jwtUserCache.clear();
+}
+
+module.exports = { authRequired, clearUserCache };

@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Eye, LogIn, Plus } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -22,6 +22,7 @@ export function LoginPage() {
   const returnTo = searchParams.get("returnTo");
   const login = useAuthStore((state) => state.login);
   const loading = useAuthStore((state) => state.loading);
+  const currentUser = useAuthStore((state) => state.user);
   const t = useT();
   const remembered = useMemo(() => localStorage.getItem("nateat.remembered_email") ?? "", []);
   const [lockedOpen, setLockedOpen] = useState(false);
@@ -32,6 +33,11 @@ export function LoginPage() {
     defaultValues: { email: remembered, password: "", remember: Boolean(remembered) },
   });
 
+  // Already signed in (e.g. valid session restored on load) — skip the login form.
+  useEffect(() => {
+    if (currentUser) navigate(returnTo ?? "/dashboard", { replace: true });
+  }, [currentUser, navigate, returnTo]);
+
   async function onSubmit(values: FormValues) {
     try {
       await login(values.email, values.password, values.remember);
@@ -40,7 +46,7 @@ export function LoginPage() {
     } catch (error) {
       const message = error instanceof Error ? error.message : "Email hoặc mật khẩu không đúng";
       if (message.toLowerCase().includes("khóa")) setLockedOpen(true);
-      else toast.error("Email hoặc mật khẩu không đúng");
+      else toast.error(message || "Email hoặc mật khẩu không đúng");
     }
   }
 
@@ -93,8 +99,8 @@ export function LoginPage() {
           </Button>
         </div>
       </section>
-      <AppModal open={lockedOpen} onOpenChange={setLockedOpen} type="error" title="Tài khoản bị khóa" primaryLabel="Liên hệ hỗ trợ" secondaryLabel={t("close")} onPrimary={() => { toast.info("Đã mở yêu cầu hỗ trợ tài khoản."); }}>
-        Bạn đã nhập sai quá 5 lần.
+      <AppModal open={lockedOpen} onOpenChange={setLockedOpen} type="error" title="Tài khoản bị khóa" primaryLabel="Đặt lại mật khẩu" secondaryLabel={t("close")} onPrimary={() => navigate("/forgot-password")}>
+        Bạn đã nhập sai quá 5 lần. Hãy đặt lại mật khẩu qua email để mở khóa tài khoản.
       </AppModal>
     </div>
   );

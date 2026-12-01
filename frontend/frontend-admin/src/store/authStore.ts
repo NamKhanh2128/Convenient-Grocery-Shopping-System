@@ -134,7 +134,8 @@ export const useAdminAuthStore = create<AdminAuthState>((set) => ({
   },
 
   forgotPassword: async (email) => {
-    await http.post("/auth/forgot-password", { email });
+    // app: "admin" makes the backend build the reset link against the admin app URL.
+    await http.post("/auth/forgot-password", { email, app: "admin" });
   },
 
   resetPassword: async (token, newPassword) => {

@@ -1,0 +1,70 @@
+# Render Blueprint — deploys the full NATEAT stack from this repo.
+# Render Dashboard → New → Blueprint → pick this repo. Everything below is created automatically:
+#   nateat-db (PostgreSQL), nateat-api (Express), nateat-user + nateat-admin (static sites).
+# The API applies database/init/*.sql on first boot (schema + demo accounts).
+# If Render assigns different hostnames than the ones below (name taken), update
+# VITE_API_BASE_URL on the two static sites and redeploy them.
+databases:
+  - name: nateat-db
+    plan: free
+    databaseName: nateat
+    user: nateat
+
+services:
+  - type: web
+    name: nateat-api
+    runtime: node
+    plan: free
+    rootDir: backend
+    buildCommand: npm install --omit=dev
+    startCommand: node scripts/init-db.js && node server.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: nateat-db
+          property: connectionString
+      - key: DB_SSL
+        value: "false"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_SECRET_ACCESS
+        generateValue: true
+      - key: JWT_SECRET_REFRESH
+        generateValue: true
+      - key: FRONTEND_USER_URL
+        value: https://nateat-user.onrender.com
+      - key: FRONTEND_ADMIN_URL
+        value: https://nateat-admin.onrender.com
+      - key: CORS_ORIGINS
+        value: https://nateat-user.onrender.com,https://nateat-admin.onrender.com,regex:https://nateat-.*\.onrender\.com
+
+  - type: web
+    name: nateat-user
+    runtime: static
+    rootDir: frontend/frontend-user
+    buildCommand: npm install && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: VITE_API_BASE_URL
+        value: https://nateat-api.onrender.com/api
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+
+  - type: web
+    name: nateat-admin
+    runtime: static
+    rootDir: frontend/frontend-admin
+    buildCommand: npm install && npm run build
+    staticPublishPath: dist
+    envVars:
+      - key: VITE_API_BASE_URL
+        value: https://nateat-api.onrender.com
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html

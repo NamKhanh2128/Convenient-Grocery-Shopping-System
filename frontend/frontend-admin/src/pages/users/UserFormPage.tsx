@@ -120,7 +120,8 @@ export function UserFormPage({ mode }: UserFormPageProps) {
         const updatePayload: Partial<User> = {
           full_name: values.full_name,
           email: values.email,
-          phone: values.phone || undefined,
+          // null (not undefined) so clearing the field actually clears it
+          phone: values.phone ? values.phone : null,
           role: values.role,
           is_locked: values.is_locked,
         };

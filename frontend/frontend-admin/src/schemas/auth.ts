@@ -14,7 +14,9 @@ export const loginSchema = z.object({
 
 export const profileSchema = z.object({
   full_name: z.string().min(1, "Họ tên là bắt buộc."),
-  phone: z.string().min(9, "Số điện thoại không hợp lệ."),
+  phone: z
+    .string()
+    .refine((value) => !value || value.trim().length >= 9, "Số điện thoại không hợp lệ."),
   email: z.string().email("Email không đúng định dạng."),
 });
 

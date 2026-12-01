@@ -36,5 +36,6 @@ export function relativeTime(dateIso: string) {
   const minutes = Math.max(1, Math.round((Date.now() - new Date(dateIso).getTime()) / 60000));
   if (minutes < 60) return `${minutes} phút trước`;
   const hours = Math.round(minutes / 60);
-  return `${hours} giờ trước`;
+  if (hours < 24) return `${hours} giờ trước`;
+  return `${Math.floor(hours / 24)} ngày trước`;
 }

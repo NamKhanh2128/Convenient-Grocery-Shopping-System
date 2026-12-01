@@ -61,7 +61,7 @@ class AdminMealPlanController {
   static async updateItem(req, res) {
     try {
       const { is_cooked, meal_date, meal_type, recipe_id } = req.body;
-      await AdminMealPlanModel.updateItem(req.params.itemId, { is_cooked, meal_date, meal_type, recipe_id });
+      await AdminMealPlanModel.updateItem(req.params.itemId, { is_cooked, meal_date, meal_type, recipe_id }, req.params.id);
       const plan = await AdminMealPlanModel.getById(req.params.id);
       return res.status(200).json({ success: true, data: plan, message: 'Cập nhật mục kế hoạch bữa ăn thành công.' });
     } catch (err) {
@@ -72,7 +72,7 @@ class AdminMealPlanController {
 
   static async removeItem(req, res) {
     try {
-      await AdminMealPlanModel.deleteItem(req.params.itemId);
+      await AdminMealPlanModel.deleteItem(req.params.itemId, req.params.id);
       const plan = await AdminMealPlanModel.getById(req.params.id);
       return res.status(200).json({ success: true, data: plan, message: 'Đã xóa mục kế hoạch bữa ăn.' });
     } catch (err) {

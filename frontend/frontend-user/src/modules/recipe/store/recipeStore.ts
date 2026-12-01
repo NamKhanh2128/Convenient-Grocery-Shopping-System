@@ -11,10 +11,12 @@ interface RecipeState {
   search: string;
   timeTag: string;
   privacy: string;
+  categoryId: string;
 
   setSearch: (value: string) => void;
   setTimeTag: (value: string) => void;
   setPrivacy: (value: string) => void;
+  setCategoryId: (value: string) => void;
   load: (familyId: string) => Promise<void>;
   loadPopular: (familyId: string) => Promise<void>;
   loadFavorites: (familyId: string) => Promise<void>;
@@ -27,6 +29,7 @@ function currentFilters(state: RecipeState): RecipeListFilters {
     search: state.search,
     timeTag: state.timeTag,
     privacy: state.privacy,
+    categoryId: state.categoryId,
   };
 }
 
@@ -40,10 +43,12 @@ export const useRecipeStore = create<RecipeState>((set, get) => ({
   search: "",
   timeTag: "all",
   privacy: "all",
+  categoryId: "all",
 
   setSearch: (value) => set({ search: value }),
   setTimeTag: (value) => set({ timeTag: value }),
   setPrivacy: (value) => set({ privacy: value }),
+  setCategoryId: (value) => set({ categoryId: value }),
 
   load: async (familyId) => {
     set({ loading: true, error: null });

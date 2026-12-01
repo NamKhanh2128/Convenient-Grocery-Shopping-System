@@ -27,6 +27,7 @@ import {
 const STATUS_OPTIONS = [
   { value: "active", label: "Đang thực hiện" },
   { value: "completed", label: "Hoàn thành" },
+  { value: "cancelled", label: "Đã hủy" },
 ];
 
 const ITEM_STATUS_OPTIONS = [

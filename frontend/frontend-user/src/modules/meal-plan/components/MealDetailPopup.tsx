@@ -80,8 +80,8 @@ export function MealDetailPopup() {
       }
       setPickerSlot(null);
       setReplaceTarget(null);
-    } catch {
-      toast.error("Không thể cập nhật kế hoạch. Thử lại.");
+    } catch (err) {
+      toast.error(err instanceof Error && err.message ? err.message : "Không thể cập nhật kế hoạch. Thử lại.");
     } finally {
       setSubmitting(false);
     }
@@ -93,8 +93,8 @@ export function MealDetailPopup() {
     try {
       await removeRecipeFromSlot(editingDate, slot, recipe.recipe_id);
       toast.success("Đã xóa món khỏi kế hoạch.");
-    } catch {
-      toast.error("Không thể xóa món. Thử lại.");
+    } catch (err) {
+      toast.error(err instanceof Error && err.message ? err.message : "Không thể xóa món. Thử lại.");
     } finally {
       setSubmitting(false);
     }
@@ -122,7 +122,7 @@ export function MealDetailPopup() {
       if (err?.missing?.length) {
         setCookWarning({ slot, recipeId: recipe.recipe_id, missing: err.missing });
       } else {
-        toast.error("Không thể cập nhật trạng thái nấu.");
+        toast.error(err instanceof Error && err.message ? err.message : "Không thể cập nhật trạng thái nấu.");
       }
     } finally {
       setSubmitting(false);

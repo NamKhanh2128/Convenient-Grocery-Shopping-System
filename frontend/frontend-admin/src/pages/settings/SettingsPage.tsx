@@ -25,7 +25,7 @@ import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ConfirmDialog } from "@/components/shared/ConfirmDialog";
-import { DB_KEY } from "@/lib/mockDb";
+import { adminSettingsApi } from "@/api/adminSettingsApi";
 import { cn } from "@/lib/utils";
 
 type ProfileValues = z.infer<typeof profileSchema>;
@@ -106,37 +106,39 @@ export function SettingsPage() {
     }
   };
 
-  // Seed Data Reset
+  // Seed Data Reset — restores the backend database to the demo seed data.
   const handleResetData = async () => {
     setResetLoading(true);
     try {
-      localStorage.removeItem(DB_KEY);
+      await adminSettingsApi.resetDatabase();
       toast.success("Đã reset dữ liệu thành công! Ứng dụng sẽ tự động tải lại...");
       setTimeout(() => {
         window.location.reload();
       }, 1500);
-    } catch {
-      toast.error("Reset dữ liệu hệ thống thất bại.");
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "Reset dữ liệu hệ thống thất bại.";
+      toast.error(msg || "Reset dữ liệu hệ thống thất bại.");
       setResetLoading(false);
     }
   };
 
-  // Database Export JSON
-  const handleExportData = () => {
+  // Database Export JSON — downloads a backup of the backend database.
+  const handleExportData = async () => {
     try {
-      const rawDb = localStorage.getItem(DB_KEY);
-      if (!rawDb) {
-        toast.error("Không tìm thấy dữ liệu trong hệ thống.");
-        return;
-      }
-      const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(rawDb);
+      const backup = await adminSettingsApi.exportData();
+      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
       const dlAnchorElem = document.createElement("a");
-      dlAnchorElem.setAttribute("href", dataStr);
+      dlAnchorElem.setAttribute("href", url);
       dlAnchorElem.setAttribute("download", `NATEAT_DB_Export_${new Date().toISOString().split("T")[0]}.json`);
+      document.body.appendChild(dlAnchorElem);
       dlAnchorElem.click();
+      dlAnchorElem.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
       toast.success("Xuất tập tin JSON thành công!");
-    } catch {
-      toast.error("Xuất dữ liệu thất bại.");
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "Xuất dữ liệu thất bại.";
+      toast.error(msg || "Xuất dữ liệu thất bại.");
     }
   };
 

@@ -76,11 +76,49 @@ export function RecipeDetailPage() {
 
     }).catch(() => {
 
-      void recipeApi.detail(id, family.family_id).then(setRecipe);
+      recipeApi
+
+        .detail(id, family.family_id)
+
+        .then(setRecipe)
+
+        .catch((error) => {
+
+          toast.error(error instanceof Error ? error.message : "Không tìm thấy công thức");
+
+          navigate("/recipes");
+
+        });
 
     });
 
-  }, [id, family.family_id]);
+  }, [id, family.family_id, navigate]);
+
+
+
+  async function refreshMissing(recipeId: string) {
+
+    try {
+
+      const fresh = await recipeApi.getMissing(recipeId, family.family_id);
+
+      setSuggestion({
+
+        recipe: fresh.recipe,
+
+        available_food_ids: fresh.available_food_ids,
+
+        missing: fresh.missing,
+
+      });
+
+    } catch {
+
+      // keep the previous missing-ingredients state
+
+    }
+
+  }
 
 
 
@@ -109,6 +147,8 @@ export function RecipeDetailPage() {
       toast.success("Đã nấu ăn và cập nhật lại nguyên liệu trong tủ lạnh.");
 
       void loadPopular(family.family_id);
+
+      void refreshMissing(recipe.recipe_id);
 
     } catch (error) {
 
@@ -232,7 +272,7 @@ export function RecipeDetailPage() {
 
 
 
-  const canEdit = recipe.loai_quyen !== "SYSTEM";
+  const canEdit = recipe.loai_quyen !== "SYSTEM" && recipe.owner_id === user.user_id;
 
   const hasMissing = (suggestion?.missing.length ?? 0) > 0;
 

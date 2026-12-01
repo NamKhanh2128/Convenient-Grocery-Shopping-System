@@ -84,7 +84,7 @@ export function MainLayout() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-[1440px] px-4 py-7 sm:px-6">
+      <main className="mx-auto max-w-[1440px] px-4 pb-28 pt-7 sm:px-6 xl:pb-7">
         <Outlet />
       </main>
 

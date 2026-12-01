@@ -77,6 +77,9 @@ class AdminUserController {
       if (!new_password) {
         return res.status(400).json({ success: false, message: 'Thiếu mật khẩu mới.' });
       }
+      if (String(new_password).length < 8) {
+        return res.status(400).json({ success: false, message: 'Mật khẩu mới phải có ít nhất 8 ký tự.' });
+      }
       await AdminUserModel.resetPassword(req.params.id, new_password);
       return res.status(200).json({ success: true, message: 'Đặt lại mật khẩu thành công.' });
     } catch (err) {

@@ -13,6 +13,7 @@ router.post('/mark-all-read',  AdminNotificationController.markAllAsRead);
 
 // CRUD routes
 router.get('/',              AdminNotificationController.list);
+router.post('/',             AdminNotificationController.send);
 router.get('/:id',           AdminNotificationController.getById);
 router.patch('/:id/read',    AdminNotificationController.markAsRead);
 router.delete('/:id',        AdminNotificationController.remove);

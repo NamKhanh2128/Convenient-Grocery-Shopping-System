@@ -36,6 +36,18 @@ type BackendMealPlan = {
 
 
 
+// Surface the backend's message (e.g. "Không tìm thấy công thức") instead of
+// axios' generic "Request failed with status code 400".
+async function request<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    const message = (error as { response?: { data?: { message?: unknown } } })?.response?.data?.message;
+    if (typeof message === "string" && message.trim()) throw new Error(message);
+    throw error instanceof Error ? error : new Error("Không thể kết nối máy chủ.");
+  }
+}
+
 function groupMeals(rows: MealPlan[]): MealPlanGroup[] {
 
   const map = new Map<string, MealPlanGroup>();
@@ -118,7 +130,7 @@ export const mealApi = {
 
     if (useMealBackend) {
 
-      unwrapApiData(
+      await request(async () => unwrapApiData(
 
         await apiClient.post("/meal-plans", {
 
@@ -132,7 +144,7 @@ export const mealApi = {
 
         }),
 
-      );
+      ));
 
       return;
 
@@ -174,7 +186,7 @@ export const mealApi = {
 
     if (useMealBackend) {
 
-      unwrapApiData(
+      await request(async () => unwrapApiData(
 
         await apiClient.delete("/meal-plans", {
 
@@ -182,7 +194,7 @@ export const mealApi = {
 
         }),
 
-      );
+      ));
 
       return;
 
@@ -218,7 +230,7 @@ export const mealApi = {
 
     if (useMealBackend) {
 
-      unwrapApiData(
+      await request(async () => unwrapApiData(
 
         await apiClient.patch("/meal-plans/replace", {
 
@@ -234,7 +246,7 @@ export const mealApi = {
 
         }),
 
-      );
+      ));
 
       return;
 
@@ -252,7 +264,7 @@ export const mealApi = {
 
     if (useMealBackend) {
 
-      const result = unwrapApiData<{ can_cook?: boolean; missing?: Array<{ food_name: string; quantity: number; unit: string }> }>(
+      const result = await request(async () => unwrapApiData<{ can_cook?: boolean; missing?: Array<{ food_name: string; quantity: number; unit: string }> }>(
 
         await apiClient.patch("/meal-plans/cook", {
 
@@ -268,7 +280,7 @@ export const mealApi = {
 
         }),
 
-      );
+      ));
 
       if (result?.can_cook === false) {
 
@@ -327,14 +339,14 @@ export const mealApi = {
 
   async autoGenerate(family_id: string, mode: "day" | "week", anchorDate: string, overwrite = false) {
     if (useMealBackend) {
-      unwrapApiData(
+      await request(async () => unwrapApiData(
         await apiClient.post("/meal-plans/auto-generate", {
           familyGroupId: family_id,
           mode,
           date: anchorDate,
           overwrite,
         }),
-      );
+      ));
       return;
     }
   },

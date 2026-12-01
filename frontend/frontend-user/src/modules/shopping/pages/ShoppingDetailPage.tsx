@@ -32,7 +32,7 @@ export function ShoppingDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const family = useAuthStore((state) => state.family)!;
-  const { lists, loadDetail, recordPurchase, deleteItems, deleteList, complete, addItem, updateItem } =
+  const { lists, loadDetail, recordPurchase, deleteItems, deleteList, complete, cancel, addItem, updateItem } =
     useShoppingStore();
 
   const [checkingId, setCheckingId] = useState<string | null>(null);
@@ -41,6 +41,7 @@ export function ShoppingDetailPage() {
   const [quantity, setQuantity] = useState(1);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [completeOpen, setCompleteOpen] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [detailGroup, setDetailGroup] = useState<GroupedItem | null>(null);
   const [fridgeItems, setFridgeItems] = useState<FridgeRow[]>([]);
@@ -64,9 +65,13 @@ export function ShoppingDetailPage() {
   );
 
   useEffect(() => {
-    if (id) void loadDetail(id, family.family_id);
-    void fridgeApi.list(family.family_id).then(setFridgeItems);
-    void foodApi.list().then(setFoods);
+    if (id) {
+      loadDetail(id, family.family_id).catch((error: unknown) => {
+        toast.error(error instanceof Error ? error.message : "Không thể tải danh sách mua sắm.");
+      });
+    }
+    fridgeApi.list(family.family_id).then(setFridgeItems).catch(() => setFridgeItems([]));
+    foodApi.list().then(setFoods).catch(() => setFoods([]));
   }, [family.family_id, id, loadDetail]);
 
   const grouped: GroupedItem[] = useMemo(() => {
@@ -132,10 +137,11 @@ export function ShoppingDetailPage() {
     if (!checkingId || !list) return;
     setSubmitting(true);
     try {
-      await recordPurchase(checkingId, quantity, family.family_id, id);
       const item = list.items.find((row) => row.id === checkingId);
+      const added = Math.max(0, quantity - (item?.inventory_synced_quantity ?? item?.bought_quantity ?? 0));
+      await recordPurchase(checkingId, quantity, family.family_id, id);
       const status = quantity >= (item?.quantity ?? 0) ? "completed" : "partial";
-      toast.success(`Đã cập nhật ${status}. Inventory +${quantity}.`);
+      toast.success(`Đã cập nhật ${status}. Tủ lạnh +${added}.`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Không thể cập nhật mặt hàng.");
     } finally {
@@ -161,7 +167,10 @@ export function ShoppingDetailPage() {
 
   async function confirmAdd() {
     if (!addFoodId || !list) return;
-    if (addQuantity <= 0) return toast.error("Số lượng phải lớn hơn 0.");
+    if (!Number.isFinite(addQuantity) || addQuantity <= 0) {
+      toast.error("Số lượng phải lớn hơn 0.");
+      return;
+    }
     setSubmitting(true);
     try {
       await addItem(list.shopping_list_id, { food_id: addFoodId, quantity: addQuantity }, family.family_id);
@@ -178,10 +187,14 @@ export function ShoppingDetailPage() {
 
   async function confirmDelete() {
     if (!selectedIds.length || !list) return;
-    await deleteItems(list.shopping_list_id, selectedIds, family.family_id);
-    setSelectedIds([]);
-    setDeleteMode(false);
-    toast.success("Đã xóa các mặt hàng đã chọn.");
+    try {
+      await deleteItems(list.shopping_list_id, selectedIds, family.family_id);
+      setSelectedIds([]);
+      setDeleteMode(false);
+      toast.success("Đã xóa các mặt hàng đã chọn.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Không thể xóa mặt hàng.");
+    }
   }
 
   async function confirmComplete() {
@@ -203,6 +216,17 @@ export function ShoppingDetailPage() {
       navigate("/shopping");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Không thể xóa danh sách.");
+    }
+  }
+
+  async function confirmCancelList() {
+    if (!list) return;
+    try {
+      await cancel(list.shopping_list_id, family.family_id);
+      toast.success("Đã hủy danh sách mua sắm.");
+      navigate("/shopping");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Không thể hủy danh sách.");
     }
   }
 
@@ -256,6 +280,16 @@ export function ShoppingDetailPage() {
               <Trash2 className="mr-2 h-4 w-4" />
               Xóa list
             </Button>
+            {list.status !== "DONE" && (
+              <Button
+                variant="outline"
+                className="border-[#ffd580] text-[#8a5c00] hover:bg-[#fffbea]"
+                onClick={() => setCancelOpen(true)}
+              >
+                <X className="mr-2 h-4 w-4" />
+                Hủy list
+              </Button>
+            )}
             <Button
               disabled={!allCompleted || submitting}
               onClick={() => setCompleteOpen(true)}
@@ -312,7 +346,8 @@ export function ShoppingDetailPage() {
                     }
                     if (group.items.length === 1) {
                       setCheckingId(group.items[0].id);
-                      setQuantity(group.items[0].bought_quantity ?? group.items[0].quantity);
+                      // bought_quantity is 0 for a new item; default the input to the required quantity.
+                      setQuantity(group.items[0].bought_quantity || group.items[0].quantity);
                     } else {
                       setDetailGroup(group);
                     }
@@ -468,6 +503,19 @@ export function ShoppingDetailPage() {
         {t("completeConfirm")}
       </AppModal>
 
+      {/* Cancel list confirm modal */}
+      <AppModal
+        open={cancelOpen}
+        onOpenChange={setCancelOpen}
+        type="confirm"
+        title="Hủy danh sách mua sắm?"
+        primaryLabel="Hủy list"
+        secondaryLabel="Đóng"
+        onPrimary={confirmCancelList}
+      >
+        Danh sách sẽ chuyển sang trạng thái đã hủy và không còn hiển thị trong danh sách mua sắm.
+      </AppModal>
+
       {/* Grouped item detail popup */}
       {detailGroup && (
         <GroupedItemModal
@@ -595,7 +643,7 @@ function GroupedItemModal({
               >
                 <span className="text-[#9188a1]">#{idx + 1}</span>
                 <button
-                  onClick={() => onSelectItem(item.id, item.bought_quantity ?? item.quantity)}
+                  onClick={() => onSelectItem(item.id, item.bought_quantity || item.quantity)}
                   className="flex flex-1 items-start gap-2 text-left transition hover:text-[#7655aa]"
                 >
                   <div className="flex-1">

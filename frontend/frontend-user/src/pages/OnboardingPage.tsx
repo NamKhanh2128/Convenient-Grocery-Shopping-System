@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Navigate, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { Home, Users } from "lucide-react";
 import { useAuthStore } from "@/modules/auth/store/authStore";
@@ -12,11 +12,15 @@ type Step = "choose" | "create" | "join";
 export function OnboardingPage() {
   const navigate = useNavigate();
   const user = useAuthStore((s) => s.user)!;
+  const family = useAuthStore((s) => s.family);
   const refreshFamily = useAuthStore((s) => s.refreshFamily);
   const [step, setStep] = useState<Step>("choose");
   const [familyName, setFamilyName] = useState("");
   const [familyId, setFamilyId] = useState("");
   const [loading, setLoading] = useState(false);
+
+  // Users who already belong to a family have nothing to onboard.
+  if (family) return <Navigate to="/dashboard" replace />;
 
   async function handleCreate() {
     if (!familyName.trim()) { toast.error("Vui lòng nhập tên gia đình."); return; }
@@ -34,7 +38,7 @@ export function OnboardingPage() {
   }
 
   async function handleJoin() {
-    if (!familyId.trim()) { toast.error("Vui lòng nhập ID gia đình."); return; }
+    if (!familyId.trim()) { toast.error("Vui lòng nhập mã gia đình."); return; }
     setLoading(true);
     try {
       await familyApi.joinFamilyById(familyId.trim(), user.user_id);
@@ -81,7 +85,7 @@ export function OnboardingPage() {
               </div>
               <div className="text-left">
                 <div className="text-base font-extrabold text-[#3b2868]">Tham gia gia đình</div>
-                <div className="text-sm text-[#746d82]">Nhập ID gia đình được chia sẻ để tham gia.</div>
+                <div className="text-sm text-[#746d82]">Nhập mã gia đình được chia sẻ để tham gia.</div>
               </div>
             </button>
           </div>
@@ -109,12 +113,12 @@ export function OnboardingPage() {
           <div className="rounded-2xl bg-white p-6 shadow-lg space-y-4">
             <h2 className="text-lg font-extrabold text-[#3b2868]">Tham gia gia đình</h2>
             <Input
-              placeholder="ID gia đình (ví dụ: family-1)"
+              placeholder="Mã gia đình (ví dụ: NATEAT01)"
               value={familyId}
               onChange={(e) => setFamilyId(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handleJoin()}
             />
-            <p className="text-xs text-[#9188a1]">Yêu cầu thành viên trong gia đình chia sẻ ID để bạn có thể tham gia.</p>
+            <p className="text-xs text-[#9188a1]">Yêu cầu thành viên trong gia đình chia sẻ mã gia đình để bạn có thể tham gia.</p>
             <div className="flex gap-3">
               <Button variant="outline" className="flex-1" onClick={() => setStep("choose")}>Quay lại</Button>
               <Button disabled={loading} className="flex-1 bg-[#ffb11f]" onClick={handleJoin}>

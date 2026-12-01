@@ -80,8 +80,12 @@ export function FoodCategoryListPage() {
       setSelectedIds([]);
       setBulkDeleteOpen(false);
       await loadCategories();
-    } catch {
-      toast.error("Không thể xóa loạt danh mục.");
+    } catch (error) {
+      toast.error(error instanceof Error && error.message ? error.message : "Không thể xóa loạt danh mục.");
+      // some items may already have been deleted before the failing one
+      setSelectedIds([]);
+      setBulkDeleteOpen(false);
+      await loadCategories();
     } finally {
       setActionLoading(false);
     }

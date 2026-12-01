@@ -1,5 +1,6 @@
 const { query } = require('../config/db');
 const schema = require('../config/mealPlanSchema');
+const FridgeItemModel = require('./FridgeItemModel');
 
 const { tables: t, columns: c } = schema;
 
@@ -10,11 +11,36 @@ const VN_TO_EN = { 'Sáng': 'breakfast', 'Trưa': 'lunch', 'Tối': 'dinner', 'B
 const EN_TO_VN = { breakfast: 'Sáng', lunch: 'Trưa', dinner: 'Tối', snack: 'Bữa phụ' };
 const DB_MEAL_TYPES = ['breakfast', 'lunch', 'dinner', 'snack'];
 
+// Returns null for unknown values so callers can reject them instead of
+// silently filing the meal under breakfast.
 function toDbMealType(value) {
-  if (!value) return 'breakfast';
-  if (VN_TO_EN[value]) return VN_TO_EN[value];
-  if (DB_MEAL_TYPES.includes(value)) return value;
-  return 'breakfast';
+  if (value == null) return null;
+  const text = String(value).normalize('NFC').trim();
+  if (VN_TO_EN[text]) return VN_TO_EN[text];
+  const lower = text.toLowerCase();
+  if (DB_MEAL_TYPES.includes(lower)) return lower;
+  return null;
+}
+
+function requireDbMealType(value) {
+  const dbMealType = toDbMealType(value);
+  if (!dbMealType) {
+    const error = new Error('Bữa ăn không hợp lệ (Sáng/Trưa/Tối/Bữa phụ)');
+    error.status = 400;
+    throw error;
+  }
+  return dbMealType;
+}
+
+function mondayOf(dateText) {
+  const d = new Date(`${dateText}T00:00:00`);
+  const diff = d.getDay() === 0 ? -6 : 1 - d.getDay();
+  d.setDate(d.getDate() + diff);
+  return d;
+}
+
+function localIso(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 function fromDbMealType(value) {
@@ -26,6 +52,13 @@ function fromDbMealType(value) {
 
 function toDate(value) {
   return String(value || '').slice(0, 10);
+}
+
+// The meal plan is shared by the whole family: every member sees and edits the
+// items planned by any member. getFamilyUserIds returns just [userId] when the
+// user isn't actually a member of familyGroupId.
+async function scopeUserIds(userId, familyGroupId) {
+  return FridgeItemModel.getFamilyUserIds(userId, familyGroupId);
 }
 
 class MealPlanModel {
@@ -47,18 +80,23 @@ class MealPlanModel {
     );
     if (existing.rows[0]) return existing.rows[0].id;
 
+    // plan_type is 'weekly', so the new plan spans Monday..Sunday of that week
+    // (instead of one plan row per day).
+    const monday = mondayOf(date);
+    const sunday = new Date(monday);
+    sunday.setDate(sunday.getDate() + 6);
     const created = await query(
       `INSERT INTO ${t.mealPlan} (${c.userId}, ${c.planType}, ${c.startDate}, ${c.endDate}, ${c.status})
-       VALUES ($1, 'weekly', $2, $2, 'active')
+       VALUES ($1, 'weekly', $2, $3, 'active')
        RETURNING ${c.mealPlanId} AS id`,
-      [Number(userId), date]
+      [Number(userId), localIso(monday), localIso(sunday)]
     );
     return created.rows[0].id;
   }
 
-  static async listByFamily(_familyGroupId, { fromDate, toDate: endDate, userId } = {}) {
+  static async listByFamily(familyGroupId, { fromDate, toDate: endDate, userId } = {}) {
     await this.ensureTable();
-    const params = [Number(userId)];
+    const params = [await scopeUserIds(userId, familyGroupId)];
     let dateFilter = '';
     if (fromDate) {
       params.push(fromDate);
@@ -81,7 +119,7 @@ class MealPlanModel {
        FROM ${t.mealPlanItem} mpi
        JOIN ${t.mealPlan} mp ON mp.${c.mealPlanId} = mpi.${c.itemMealPlanId}
        JOIN ${t.recipe} r    ON r.id = mpi.${c.recipeId}
-       WHERE mp.${c.userId} = $1 ${dateFilter}
+       WHERE mp.${c.userId} = ANY($1::int[]) ${dateFilter}
        ORDER BY mpi.${c.mealDate}, mpi.${c.mealType}`,
       params
     );
@@ -93,21 +131,32 @@ class MealPlanModel {
     }));
   }
 
-  static async addEntry({ userId, mealDate, mealType, recipeId }) {
+  static async addEntry({ userId, familyGroupId = null, mealDate, mealType, recipeId }) {
     await this.ensureTable();
-    const dbMealType = toDbMealType(mealType);
+    const dbMealType = requireDbMealType(mealType);
+    if (!/^\d+$/.test(String(recipeId))) {
+      const error = new Error('Công thức không hợp lệ');
+      error.status = 400;
+      throw error;
+    }
+    const recipeExists = await query(`SELECT 1 FROM ${t.recipe} WHERE id = $1`, [Number(recipeId)]);
+    if (!recipeExists.rows[0]) {
+      const error = new Error('Không tìm thấy công thức');
+      error.status = 404;
+      throw error;
+    }
 
     // Prevent duplicate — same user/date/slot/recipe
     const dup = await query(
       `SELECT mpi.${c.itemId} AS id
        FROM ${t.mealPlanItem} mpi
        JOIN ${t.mealPlan} mp ON mp.${c.mealPlanId} = mpi.${c.itemMealPlanId}
-       WHERE mp.${c.userId} = $1
+       WHERE mp.${c.userId} = ANY($1::int[])
          AND mpi.${c.mealDate} = $2
          AND mpi.${c.mealType} = $3
          AND mpi.${c.recipeId} = $4
        LIMIT 1`,
-      [Number(userId), toDate(mealDate), dbMealType, Number(recipeId)]
+      [await scopeUserIds(userId, familyGroupId), toDate(mealDate), dbMealType, Number(recipeId)]
     );
     if (dup.rows[0]) return dup.rows[0].id;
 
@@ -121,27 +170,33 @@ class MealPlanModel {
     return result.rows[0]?.id ?? null;
   }
 
-  static async removeEntry({ userId, mealDate, mealType, recipeId }) {
+  static async removeEntry({ userId, familyGroupId = null, mealDate, mealType, recipeId }) {
     await this.ensureTable();
-    const dbMealType = toDbMealType(mealType);
-    await query(
+    const dbMealType = requireDbMealType(mealType);
+    const result = await query(
       `DELETE FROM ${t.mealPlanItem} mpi
        USING ${t.mealPlan} mp
        WHERE mp.${c.mealPlanId} = mpi.${c.itemMealPlanId}
-         AND mp.${c.userId} = $1
+         AND mp.${c.userId} = ANY($1::int[])
          AND mpi.${c.mealDate} = $2
          AND mpi.${c.mealType} = $3
          AND mpi.${c.recipeId} = $4`,
-      [Number(userId), toDate(mealDate), dbMealType, Number(recipeId)]
+      [await scopeUserIds(userId, familyGroupId), toDate(mealDate), dbMealType, Number(recipeId)]
     );
+    return result.rowCount || 0;
   }
 
-  static async replaceEntry({ userId, mealDate, mealType, oldRecipeId, newRecipeId }) {
-    await this.removeEntry({ userId, mealDate, mealType, recipeId: oldRecipeId });
-    return this.addEntry({ userId, mealDate, mealType, recipeId: newRecipeId });
+  static async replaceEntry({ userId, familyGroupId = null, mealDate, mealType, oldRecipeId, newRecipeId }) {
+    // Add first so an invalid new recipe doesn't leave the slot emptied.
+    const id = await this.addEntry({ userId, familyGroupId, mealDate, mealType, recipeId: newRecipeId });
+    if (String(oldRecipeId) !== String(newRecipeId)) {
+      await this.removeEntry({ userId, familyGroupId, mealDate, mealType, recipeId: oldRecipeId });
+    }
+    return id;
   }
 
-  static async autoGenerate({ userId, dates, overwrite = false }) {
+  static async autoGenerate({ userId, familyGroupId = null, dates, overwrite = false }) {
+    const scopeIds = await scopeUserIds(userId, familyGroupId);
     const mealTypes = ['breakfast', 'lunch', 'dinner'];
 
     const { rows: recipes } = await query(
@@ -158,9 +213,9 @@ class MealPlanModel {
           `SELECT mpi.${c.itemId} AS id
            FROM ${t.mealPlanItem} mpi
            JOIN ${t.mealPlan} mp ON mp.${c.mealPlanId} = mpi.${c.itemMealPlanId}
-           WHERE mp.${c.userId} = $1 AND mpi.${c.mealDate} = $2 AND mpi.${c.mealType} = $3
+           WHERE mp.${c.userId} = ANY($1::int[]) AND mpi.${c.mealDate} = $2 AND mpi.${c.mealType} = $3
            LIMIT 1`,
-          [Number(userId), toDate(date), dbMealType]
+          [scopeIds, toDate(date), dbMealType]
         );
 
         if (existing.rows.length > 0 && !overwrite) continue;
@@ -170,10 +225,10 @@ class MealPlanModel {
             `DELETE FROM ${t.mealPlanItem} mpi
              USING ${t.mealPlan} mp
              WHERE mp.${c.mealPlanId} = mpi.${c.itemMealPlanId}
-               AND mp.${c.userId} = $1
+               AND mp.${c.userId} = ANY($1::int[])
                AND mpi.${c.mealDate} = $2
                AND mpi.${c.mealType} = $3`,
-            [Number(userId), toDate(date), dbMealType]
+            [scopeIds, toDate(date), dbMealType]
           );
         }
 
@@ -193,34 +248,36 @@ class MealPlanModel {
     return added;
   }
 
-  static async getItemCookedState({ userId, mealDate, mealType, recipeId }) {
-    const dbMealType = toDbMealType(mealType);
+  // Returns true/false, or null when that recipe isn't planned in that slot.
+  static async getItemCookedState({ userId, familyGroupId = null, mealDate, mealType, recipeId }) {
+    const dbMealType = requireDbMealType(mealType);
     const result = await query(
       `SELECT COALESCE(mpi.is_cooked, false) AS is_cooked
        FROM ${t.mealPlanItem} mpi
        JOIN ${t.mealPlan} mp ON mp.${c.mealPlanId} = mpi.${c.itemMealPlanId}
-       WHERE mp.${c.userId} = $1
+       WHERE mp.${c.userId} = ANY($1::int[])
          AND mpi.${c.mealDate} = $2
          AND mpi.${c.mealType} = $3
          AND mpi.${c.recipeId} = $4
        LIMIT 1`,
-      [Number(userId), toDate(mealDate), dbMealType, Number(recipeId)]
+      [await scopeUserIds(userId, familyGroupId), toDate(mealDate), dbMealType, Number(recipeId)]
     );
-    return Boolean(result.rows[0]?.is_cooked);
+    if (!result.rows[0]) return null;
+    return Boolean(result.rows[0].is_cooked);
   }
 
-  static async markCooked({ userId, mealDate, mealType, recipeId, isCooked = true }) {
-    const dbMealType = toDbMealType(mealType);
+  static async markCooked({ userId, familyGroupId = null, mealDate, mealType, recipeId, isCooked = true }) {
+    const dbMealType = requireDbMealType(mealType);
     await query(
       `UPDATE ${t.mealPlanItem} mpi
        SET is_cooked = $5
        FROM ${t.mealPlan} mp
        WHERE mp.${c.mealPlanId} = mpi.${c.itemMealPlanId}
-         AND mp.${c.userId} = $1
+         AND mp.${c.userId} = ANY($1::int[])
          AND mpi.${c.mealDate} = $2
          AND mpi.${c.mealType} = $3
          AND mpi.${c.recipeId} = $4`,
-      [Number(userId), toDate(mealDate), dbMealType, Number(recipeId), Boolean(isCooked)]
+      [await scopeUserIds(userId, familyGroupId), toDate(mealDate), dbMealType, Number(recipeId), Boolean(isCooked)]
     );
   }
 }

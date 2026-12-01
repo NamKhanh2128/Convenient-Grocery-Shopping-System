@@ -7,6 +7,9 @@
     "frontend/frontend-admin"
   ],
   "scripts": {
+    "demo": "node scripts/dev-all.mjs",
+    "db": "npm run db -w backend",
+    "db:reset": "npm run db:reset -w backend",
     "dev:backend": "npm run dev -w backend",
     "dev:user": "npm run dev -w frontend/frontend-user",
     "dev:admin": "npm run dev -w frontend/frontend-admin",
@@ -14,7 +17,8 @@
     "build:admin": "npm run build -w frontend/frontend-admin",
     "build:all": "npm run build -w frontend/frontend-user && npm run build -w frontend/frontend-admin",
     "lint:user": "npm run lint -w frontend/frontend-user",
-    "lint:admin": "npm run lint -w frontend/frontend-admin"
+    "lint:admin": "npm run lint -w frontend/frontend-admin",
+    "db:stop": "npm run db:stop -w backend"
   },
   "dependencies": {
     "@supabase/ssr": "^0.10.3",

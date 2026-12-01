@@ -12,8 +12,50 @@ function normalizeText(value) {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
+    .replace(/đ/g, 'd') // NFD doesn't decompose đ/Đ
     .trim()
     .replace(/\s+/g, ' ');
+}
+
+// Accent-insensitive search: SQL translate() map for Vietnamese diacritics
+// (the unaccent extension isn't installed). FROM/TO must stay equal length.
+const VI_ACCENT_GROUPS = {
+  a: 'àáạảãâầấậẩẫăằắặẳẵ',
+  e: 'èéẹẻẽêềếệểễ',
+  i: 'ìíịỉĩ',
+  o: 'òóọỏõôồốộổỗơờớợởỡ',
+  u: 'ùúụủũưừứựửữ',
+  y: 'ỳýỵỷỹ',
+  d: 'đ',
+};
+// Upper-case variants are mapped too: with a C/POSIX ctype, lower() only
+// folds ASCII, so "Đ"/"Ậ" would otherwise survive and never match.
+const VI_FROM = Object.values(VI_ACCENT_GROUPS)
+  .map((chars) => chars + chars.toUpperCase())
+  .join('');
+const VI_TO = Object.entries(VI_ACCENT_GROUPS)
+  .map(([base, chars]) => base.repeat([...chars].length) + base.toUpperCase().repeat([...chars].length))
+  .join('');
+
+function sqlUnaccent(expr) {
+  return `lower(translate(${expr}, '${VI_FROM}', '${VI_TO}'))`;
+}
+
+function normalizeSearch(value) {
+  const text = normalizeText(value).replace(/đ/g, 'd');
+  return text || null;
+}
+
+// Seed data stores steps as "1. ..." but the UI numbers the steps itself.
+function stripStepPrefix(step) {
+  return String(step).replace(/^\s*(?:bước\s*)?\d+\s*[).:-]\s*/i, '').trim();
+}
+
+const CATEGORY_JOIN = 'LEFT JOIN danh_muc_cong_thuc dm ON dm.danh_muc_cong_thuc_id = r.danh_muc_id';
+const CATEGORY_SELECT = 'dm.ten_danh_muc AS danh_muc_ten';
+
+function toCategoryId(value) {
+  return isNumericId(value) ? Number(value) : null;
 }
 
 // Converts to a common base unit (g/ml) so "200 g" and "0.5 kg" compare
@@ -46,14 +88,14 @@ function mapRecipe(row, ingredients = []) {
     tieu_de: row.name_vi || row.name_en || '',
     mo_ta: row.description || '',
     huong_dan: row.instructions || '',
-    instructions: String(row.instructions || '').split(/\r?\n/).filter(Boolean),
+    instructions: String(row.instructions || '').split(/\r?\n/).map(stripStepPrefix).filter(Boolean),
     thoi_gian_phut: Number(row.prep_time || 0) + Number(row.cook_time || 0) || 30,
     khau_phan: Number(row.servings || 4),
     calories: null,
     do_kho: 'Trung bình',
     hinh_anh_url: row.image_url || '',
     loai_quyen: row.is_public ? 'SYSTEM' : (row.shared_with_family ? 'FAMILY' : 'PRIVATE'),
-    danh_muc: null,
+    danh_muc: row.danh_muc_id ? { id: String(row.danh_muc_id), ten: row.danh_muc_ten || null } : null,
     nguoi_tao_id: row.created_by ? String(row.created_by) : null,
     gia_dinh_id: null,
     da_yeu_thich: Boolean(row.da_yeu_thich),
@@ -83,7 +125,7 @@ class RecipeModel {
 
   static async getCategories() {
     const { rows } = await query(
-      `SELECT danh_muc_cong_thuc_id AS id, ten_danh_muc AS ten FROM danh_muc_cong_thuc ORDER BY ten_danh_muc ASC`
+      `SELECT danh_muc_cong_thuc_id::text AS id, ten_danh_muc AS ten FROM danh_muc_cong_thuc ORDER BY ten_danh_muc ASC`
     );
     return rows;
   }
@@ -91,10 +133,11 @@ class RecipeModel {
   static async getPopular({ userId, limit = 5 }) {
     // Counts cooks from both the meal plan (is_cooked) and the recipe page ("Sau khi nấu" → 'cooked' event).
     const { rows } = await query(
-      `SELECT r.*,
+      `SELECT r.*, ${CATEGORY_SELECT},
               (COALESCE(mp_count.cnt, 0) + COALESCE(direct_count.cnt, 0))::int AS cook_count,
               (SELECT COUNT(*)::int FROM recipe_ingredients ri WHERE ri.recipe_id = r.id) AS ingredient_count
        FROM recipes r
+       ${CATEGORY_JOIN}
        LEFT JOIN (
          SELECT mpi.recipe_id, COUNT(*) AS cnt
          FROM meal_plan_items mpi
@@ -148,8 +191,8 @@ class RecipeModel {
     return rows.map((row) => ({ ...row, da_yeu_thich: favSet.has(String(row.id)) }));
   }
 
-  static async listBase({ search = null, limit = 100, offset = 0, publicOnly = false, userId = null, familyGroupId = null, privacy = null, timeTag = null } = {}) {
-    const params = [search || null, Math.min(200, Math.max(1, Number(limit) || 100)), Math.max(0, Number(offset) || 0)];
+  static async listBase({ search = null, limit = 100, offset = 0, publicOnly = false, userId = null, familyGroupId = null, privacy = null, timeTag = null, categoryId = null } = {}) {
+    const params = [normalizeSearch(search), Math.min(200, Math.max(1, Number(limit) || 100)), Math.max(0, Number(offset) || 0)];
 
     // Visible if SYSTEM, mine, or FAMILY-shared by someone in my current family (resolved live via group_members).
     let visibilityClause = '';
@@ -187,14 +230,25 @@ class RecipeModel {
       else if (timeTag === 'lau') timeClause = 'AND (COALESCE(r.prep_time, 0) + COALESCE(r.cook_time, 0)) > 60';
     }
 
+    let categoryClause = '';
+    const catId = toCategoryId(categoryId);
+    if (catId) {
+      params.push(catId);
+      categoryClause = `AND r.danh_muc_id = $${params.length}`;
+    }
+
     const { rows } = await query(
-      `SELECT r.*,
+      `SELECT r.*, ${CATEGORY_SELECT},
               (SELECT COUNT(*)::int FROM recipe_ingredients ri WHERE ri.recipe_id = r.id) AS ingredient_count
        FROM recipes r
-       WHERE ($1::text IS NULL OR r.name_vi ILIKE '%' || $1 || '%' OR r.name_en ILIKE '%' || $1 || '%')
+       ${CATEGORY_JOIN}
+       WHERE ($1::text IS NULL
+              OR ${sqlUnaccent('r.name_vi')} LIKE '%' || $1 || '%'
+              OR ${sqlUnaccent('r.name_en')} LIKE '%' || $1 || '%')
          ${visibilityClause}
          ${privacyClause}
          ${timeClause}
+         ${categoryClause}
        ORDER BY r.updated_at DESC, r.created_at DESC
        LIMIT $2 OFFSET $3`,
       params
@@ -202,15 +256,15 @@ class RecipeModel {
     return rows;
   }
 
-  static async findPublic({ search, limit, offset, lite = true }) {
-    const rows = await this.listBase({ search, limit, offset, publicOnly: true });
+  static async findPublic({ search, limit, offset, lite = true, categoryId = null }) {
+    const rows = await this.listBase({ search, limit, offset, publicOnly: true, categoryId });
     if (lite) return rows.map((row) => mapRecipe(row, []));
     const ingredients = await this.loadIngredients(rows.map((row) => row.id));
     return rows.map((row) => mapRecipe(row, ingredients.get(String(row.id)) || []));
   }
 
-  static async findAccessible({ userId, familyGroupId = null, search, limit, offset, lite = true, privacy = null, timeTag = null }) {
-    let rows = await this.listBase({ search, limit, offset, userId, familyGroupId, privacy, timeTag });
+  static async findAccessible({ userId, familyGroupId = null, search, limit, offset, lite = true, privacy = null, timeTag = null, categoryId = null }) {
+    let rows = await this.listBase({ search, limit, offset, userId, familyGroupId, privacy, timeTag, categoryId });
     rows = await this.markFavorites(rows, userId);
     if (lite) return rows.map((row) => mapRecipe(row, []));
     const ingredients = await this.loadIngredients(rows.map((row) => row.id));
@@ -218,11 +272,13 @@ class RecipeModel {
   }
 
   static async findById({ id, userId, familyGroupId = null }) {
+    if (!isNumericId(id)) return null;
     const familyUserIds = userId ? await FridgeItemModel.getFamilyUserIds(userId, familyGroupId) : [];
     const { rows } = await query(
-      `SELECT r.*,
+      `SELECT r.*, ${CATEGORY_SELECT},
               EXISTS(SELECT 1 FROM favorite_recipes fr WHERE fr.recipe_id = r.id AND fr.user_id = $2) AS da_yeu_thich
        FROM recipes r
+       ${CATEGORY_JOIN}
        WHERE r.id = $1 AND (r.is_public = true OR r.created_by = $2 OR (r.shared_with_family = true AND r.created_by = ANY($3::int[])))
        LIMIT 1`,
       [Number(id), userId ? Number(userId) : null, familyUserIds]
@@ -233,7 +289,11 @@ class RecipeModel {
   }
 
   static async findPublicById(id) {
-    const { rows } = await query(`SELECT * FROM recipes WHERE id = $1 AND is_public = true LIMIT 1`, [Number(id)]);
+    if (!isNumericId(id)) return null;
+    const { rows } = await query(
+      `SELECT r.*, ${CATEGORY_SELECT} FROM recipes r ${CATEGORY_JOIN} WHERE r.id = $1 AND r.is_public = true LIMIT 1`,
+      [Number(id)]
+    );
     if (!rows[0]) return null;
     const ingredients = await this.loadIngredients([rows[0].id]);
     return mapRecipe(rows[0], ingredients.get(String(rows[0].id)) || []);
@@ -260,31 +320,49 @@ class RecipeModel {
     return created.rows[0].id;
   }
 
+  // Uses the matching food's category when the ingredient name is a known
+  // food, otherwise falls back to the first category ("Khác"-like default).
+  static async findIngredientCategoryId(name) {
+    const match = await query(
+      `SELECT category_id FROM foods WHERE lower(food_name) = lower($1) AND category_id IS NOT NULL LIMIT 1`,
+      [String(name || '').trim()]
+    );
+    if (match.rows[0]) return match.rows[0].category_id;
+    return this.findCategoryId();
+  }
+
   static async replaceIngredients(recipeId, ingredients = []) {
     await query(`DELETE FROM recipe_ingredients WHERE recipe_id = $1`, [Number(recipeId)]);
-    for (const ing of ingredients) {
-      const name = ing.ten_nguyen_lieu || ing.ten || ing.name || ing.food_name;
+    for (const ing of Array.isArray(ingredients) ? ingredients : []) {
+      const name = String(ing.ten_nguyen_lieu || ing.ten || ing.name || ing.food_name || '').trim();
       if (!name) continue;
+      const rawQty = Number(ing.so_luong ?? ing.quantity ?? 1);
+      const qty = Number.isFinite(rawQty) && rawQty > 0 ? rawQty : 1;
       await query(
         `INSERT INTO recipe_ingredients (recipe_id, name, quantity, unit_id, category_id)
          VALUES ($1, $2, $3, $4, $5)`,
         [
           Number(recipeId),
-          String(name).trim(),
-          Number(ing.so_luong ?? ing.quantity ?? 1),
+          name,
+          qty,
           await this.findUnitId(ing.don_vi || ing.unit || 'g'),
-          await this.findCategoryId(),
+          await this.findIngredientCategoryId(name),
         ]
       );
     }
   }
 
-  static async create({ userId, data }) {
-    const totalTime = Number(data.thoi_gian_phut || data.time_minutes || 30);
-    const { is_public, shared_with_family } = resolveVisibilityFlags(data.loai_quyen);
+  static async create({ userId, familyGroupId = null, isAdmin = false, data }) {
+    const rawTime = Number(data.thoi_gian_phut || data.time_minutes || 30);
+    const totalTime = Number.isFinite(rawTime) && rawTime > 0 ? Math.round(rawTime) : 30;
+    const rawServings = Number(data.khau_phan || data.servings || 4);
+    const servings = Number.isFinite(rawServings) && rawServings > 0 ? Math.round(rawServings) : 4;
+    // Only admins can publish SYSTEM (public) recipes; users default to PRIVATE.
+    const loaiQuyen = data.loai_quyen === 'SYSTEM' && !isAdmin ? 'PRIVATE' : data.loai_quyen;
+    const { is_public, shared_with_family } = resolveVisibilityFlags(loaiQuyen);
     const { rows } = await query(
-      `INSERT INTO recipes (name_vi, name_en, description, instructions, prep_time, cook_time, servings, created_by, is_public, shared_with_family)
-       VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8, $9)
+      `INSERT INTO recipes (name_vi, name_en, description, instructions, prep_time, cook_time, servings, created_by, is_public, shared_with_family, image_url, danh_muc_id)
+       VALUES ($1, $2, $3, $4, $5, 0, $6, $7, $8, $9, $10, $11)
        RETURNING id`,
       [
         String(data.tieu_de || data.recipe_name).trim(),
@@ -292,76 +370,121 @@ class RecipeModel {
         data.mo_ta || data.description || null,
         Array.isArray(data.instructions) ? data.instructions.join('\n') : String(data.huong_dan || data.instructions || ''),
         totalTime,
-        Number(data.khau_phan || data.servings || 4),
+        servings,
         userId ? Number(userId) : null,
         is_public,
         shared_with_family,
+        String(data.hinh_anh_url || data.image_url || '').trim() || null,
+        toCategoryId(data.danh_muc_id),
       ]
     );
     await this.replaceIngredients(rows[0].id, data.nguyen_lieu || data.ingredients || []);
-    return this.findById({ id: rows[0].id, userId });
+    return this.findById({ id: rows[0].id, userId, familyGroupId });
   }
 
-  static async update({ id, userId, data }) {
-    const existing = await this.findById({ id, userId });
+  // Returns null when the recipe doesn't exist / isn't visible, and throws a
+  // 403-style error when it's visible but not owned (SYSTEM or another
+  // member's FAMILY recipe).
+  static async assertOwner({ id, userId, familyGroupId = null, isAdmin = false }) {
+    const existing = await this.findById({ id, userId, familyGroupId });
     if (!existing) return null;
-    const totalTime = Number(data.thoi_gian_phut || data.time_minutes || existing.thoi_gian_phut || 30);
-    const visibility = data.loai_quyen ? resolveVisibilityFlags(data.loai_quyen) : null;
+    if (!isAdmin && existing.nguoi_tao_id !== String(userId)) {
+      const error = new Error('Bạn chỉ có thể sửa/xóa công thức do chính mình tạo.');
+      error.status = 403;
+      throw error;
+    }
+    return existing;
+  }
+
+  static async update({ id, userId, familyGroupId = null, isAdmin = false, data }) {
+    const existing = await this.assertOwner({ id, userId, familyGroupId, isAdmin });
+    if (!existing) return null;
+    const timeInput = data.thoi_gian_phut ?? data.time_minutes;
+    const rawTime = Number(timeInput);
+    const hasTime = timeInput !== undefined && timeInput !== null && timeInput !== '' && Number.isFinite(rawTime) && rawTime > 0;
+    const rawServings = Number(data.khau_phan ?? data.servings);
+    const servings = Number.isFinite(rawServings) && rawServings > 0 ? Math.round(rawServings) : null;
+    const loaiQuyen = data.loai_quyen === 'SYSTEM' && !isAdmin ? null : data.loai_quyen;
+    const visibility = loaiQuyen ? resolveVisibilityFlags(loaiQuyen) : null;
+    const has = (key) => Object.prototype.hasOwnProperty.call(data, key);
+    const description = has('mo_ta') ? (data.mo_ta || null) : has('description') ? (data.description || null) : undefined;
+    const imageUrl = has('hinh_anh_url') ? (String(data.hinh_anh_url || '').trim() || null)
+      : has('image_url') ? (String(data.image_url || '').trim() || null) : undefined;
+    const categoryId = has('danh_muc_id') ? toCategoryId(data.danh_muc_id) : undefined;
+    // The edit form omits optional fields it cleared (undefined -> dropped
+    // from JSON), so a full form submit (has a title) clears them explicitly.
+    const fullForm = Boolean(data.tieu_de);
     await query(
       `UPDATE recipes
        SET name_vi = COALESCE($2, name_vi),
            name_en = COALESCE($3, name_en),
-           description = COALESCE($4, description),
-           instructions = COALESCE($5, instructions),
-           prep_time = $6,
-           servings = COALESCE($7, servings),
-           is_public = COALESCE($8, is_public),
-           shared_with_family = COALESCE($9, shared_with_family),
+           description = CASE WHEN $4::boolean THEN $5 ELSE description END,
+           instructions = COALESCE($6, instructions),
+           prep_time = CASE WHEN $7::int IS NULL THEN prep_time ELSE $7::int END,
+           cook_time = CASE WHEN $7::int IS NULL THEN cook_time ELSE 0 END,
+           servings = COALESCE($8, servings),
+           is_public = COALESCE($9, is_public),
+           shared_with_family = COALESCE($10, shared_with_family),
+           image_url = CASE WHEN $11::boolean THEN $12 ELSE image_url END,
+           danh_muc_id = CASE WHEN $13::boolean THEN $14::int ELSE danh_muc_id END,
            updated_at = NOW()
        WHERE id = $1`,
       [
         Number(id),
         data.tieu_de || data.recipe_name || null,
         data.name_en || data.tieu_de || data.recipe_name || null,
-        data.mo_ta || data.description || null,
+        description !== undefined || fullForm,
+        description ?? null,
         Array.isArray(data.instructions) ? data.instructions.join('\n') : data.huong_dan || null,
-        totalTime,
-        data.khau_phan || data.servings || null,
+        hasTime ? Math.round(rawTime) : null,
+        servings,
         visibility ? visibility.is_public : null,
         visibility ? visibility.shared_with_family : null,
+        imageUrl !== undefined || fullForm,
+        imageUrl ?? null,
+        categoryId !== undefined || fullForm,
+        categoryId ?? null,
       ]
     );
     if (data.nguyen_lieu || data.ingredients) await this.replaceIngredients(id, data.nguyen_lieu || data.ingredients);
-    return this.findById({ id, userId });
+    return this.findById({ id, userId, familyGroupId });
   }
 
-  static async remove({ id, userId }) {
-    const result = await query(`DELETE FROM recipes WHERE id = $1 AND (created_by = $2 OR $2 IS NULL)`, [
-      Number(id),
-      userId ? Number(userId) : null,
-    ]);
+  static async remove({ id, userId, familyGroupId = null, isAdmin = false }) {
+    const existing = await this.assertOwner({ id, userId, familyGroupId, isAdmin });
+    if (!existing) return false;
+    const result = await query(`DELETE FROM recipes WHERE id = $1`, [Number(id)]);
     return result.rowCount > 0;
   }
 
-  static async addFavorite({ userId, recipeId }) {
+  static async addFavorite({ userId, familyGroupId = null, recipeId }) {
+    const recipe = await this.findById({ id: recipeId, userId, familyGroupId });
+    if (!recipe) return false;
     await query(
       `INSERT INTO favorite_recipes (user_id, recipe_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
       [Number(userId), Number(recipeId)]
     );
+    return true;
   }
 
   static async removeFavorite({ userId, recipeId }) {
+    if (!isNumericId(recipeId)) return;
     await query(`DELETE FROM favorite_recipes WHERE user_id = $1 AND recipe_id = $2`, [Number(userId), Number(recipeId)]);
   }
 
-  static async findFavorites({ userId }) {
+  // Only favorites the user can still see (e.g. a FAMILY recipe drops out
+  // after leaving that family).
+  static async findFavorites({ userId, familyGroupId = null }) {
+    const familyUserIds = await FridgeItemModel.getFamilyUserIds(userId, familyGroupId);
     const { rows } = await query(
-      `SELECT r.*, true AS da_yeu_thich
+      `SELECT r.*, ${CATEGORY_SELECT}, true AS da_yeu_thich
        FROM favorite_recipes fr
        JOIN recipes r ON r.id = fr.recipe_id
+       ${CATEGORY_JOIN}
        WHERE fr.user_id = $1
+         AND (r.is_public = true OR r.created_by = $1 OR (r.shared_with_family = true AND r.created_by = ANY($2::int[])))
        ORDER BY fr.created_at DESC`,
-      [Number(userId)]
+      [Number(userId), familyUserIds]
     );
     const ingredients = await this.loadIngredients(rows.map((row) => row.id));
     return rows.map((row) => mapRecipe(row, ingredients.get(String(row.id)) || []));
@@ -393,21 +516,7 @@ class RecipeModel {
     const recipe = await this.findById({ id: recipeId, userId, familyGroupId });
     if (!recipe) return null;
     const stock = await this.getStock(userId, familyGroupId);
-    const missing = [];
-    const available_food_ids = [];
-    for (const ing of recipe.nguyen_lieu) {
-      const byUnit = stock.get(normalizeText(ing.ten_nguyen_lieu));
-      const { base, factor, quantity: needBase } = toBaseUnit(Number(ing.so_luong) || 1, ing.don_vi);
-      const availableBase = byUnit?.get(base) || 0;
-      if (availableBase >= needBase) available_food_ids.push(ing.thuc_pham_id || `ing-${ing.id}`);
-      else missing.push({
-        food_id: ing.thuc_pham_id || `ing-${ing.id}`,
-        food_name: ing.ten_nguyen_lieu,
-        quantity: Number(((needBase - availableBase) / factor).toFixed(2)),
-        unit: ing.don_vi || 'g',
-      });
-    }
-    return { recipe, missing, available_food_ids };
+    return { recipe, ...this.computeMissing(recipe, stock) };
   }
 
   static async getMissingForPlan({ userId, familyGroupId, fromDate, toDate }) {
@@ -418,10 +527,11 @@ class RecipeModel {
       `SELECT mpi.recipe_id, COUNT(*)::int AS occurrences
        FROM meal_plan_items mpi
        JOIN meal_plans mp ON mp.id = mpi.meal_plan_id
-       WHERE mp.user_id = $1
+       WHERE mp.user_id = ANY($1::int[])
          AND mpi.meal_date BETWEEN $2 AND $3
+         AND COALESCE(mpi.is_cooked, false) = false
        GROUP BY mpi.recipe_id`,
-      [Number(userId), fromDate, toDate]
+      [await FridgeItemModel.getFamilyUserIds(userId, familyGroupId), fromDate, toDate]
     );
     if (!planItems.length) return [];
 
@@ -472,45 +582,114 @@ class RecipeModel {
     return missing;
   }
 
-  static async suggestFromFridge({ userId, familyGroupId, limit = 20 }) {
-    const recipes = await this.findAccessible({ userId, limit, lite: false });
-    const suggestions = [];
-    for (const recipe of recipes) {
-      const result = await this.getMissingForRecipe({ recipeId: recipe.id, userId, familyGroupId });
-      suggestions.push({ recipe, available_food_ids: result.available_food_ids, missing: result.missing });
+  static computeMissing(recipe, stock) {
+    const missing = [];
+    const available_food_ids = [];
+    for (const ing of recipe.nguyen_lieu) {
+      const byUnit = stock.get(normalizeText(ing.ten_nguyen_lieu));
+      const { base, factor, quantity: needBase } = toBaseUnit(Number(ing.so_luong) || 1, ing.don_vi);
+      const availableBase = byUnit?.get(base) || 0;
+      if (availableBase >= needBase) available_food_ids.push(ing.thuc_pham_id || `ing-${ing.id}`);
+      else missing.push({
+        food_id: ing.thuc_pham_id || `ing-${ing.id}`,
+        food_name: ing.ten_nguyen_lieu,
+        quantity: Number(((needBase - availableBase) / factor).toFixed(2)),
+        unit: ing.don_vi || 'g',
+      });
     }
-    return suggestions.sort((a, b) => a.missing.length - b.missing.length).slice(0, limit);
+    return { missing, available_food_ids };
+  }
+
+  // Ranks every visible recipe (incl. family-shared ones) by how few
+  // ingredients are missing; stock is loaded once instead of per recipe.
+  static async suggestFromFridge({ userId, familyGroupId, limit = 20 }) {
+    const [recipes, stock] = await Promise.all([
+      this.findAccessible({ userId, familyGroupId, limit: 200, lite: false }),
+      this.getStock(userId, familyGroupId),
+    ]);
+    const suggestions = recipes
+      .filter((recipe) => recipe.nguyen_lieu.length > 0)
+      .map((recipe) => ({ recipe, ...this.computeMissing(recipe, stock) }));
+    return suggestions
+      .sort((a, b) => (a.missing.length - b.missing.length)
+        || (b.available_food_ids.length - a.available_food_ids.length))
+      .slice(0, Math.max(1, Number(limit) || 20));
+  }
+
+  // Deducts each ingredient from the family's fridge rows (earliest expiry
+  // first) in one transaction. Rows are matched with the same accent/case-
+  // insensitive name + unit-base rules as computeMissing/getStock, and each
+  // row's amount is converted into that row's own unit (recipe "0.3 kg" vs
+  // fridge "500 g" deducts 300). SQL lower() can't be used for matching: the
+  // DB ctype is C, so "ĐẬU PHỤ" vs "Đậu phụ" never matched and nothing was
+  // deducted even though the recipe was reported as cookable.
+  static async deductRecipeIngredients({ recipe, recipeId, userId, familyGroupId }) {
+    const familyUserIds = await FridgeItemModel.getFamilyUserIds(userId, familyGroupId);
+    await FridgeItemModel.withTransaction(async (client) => {
+      const { rows } = await client.query(
+        `SELECT fi.id, fi.name, fi.quantity, fi.unit_id, u.name AS unit_name
+         FROM fridge_items fi
+         LEFT JOIN units u ON u.id = fi.unit_id
+         WHERE fi.user_id = ANY($1::int[]) AND fi.quantity > 0
+         ORDER BY fi.expiration_date ASC NULLS LAST, fi.id ASC
+         FOR UPDATE OF fi`,
+        [familyUserIds]
+      );
+      const items = rows.map((row) => ({
+        ...row,
+        key: normalizeText(row.name),
+        quantity: Number(row.quantity) || 0,
+        conv: toBaseUnit(1, row.unit_name),
+      }));
+      for (const ing of recipe.nguyen_lieu) {
+        const key = normalizeText(ing.ten_nguyen_lieu);
+        const need = toBaseUnit(Number(ing.so_luong) || 1, ing.don_vi);
+        let remainingBase = need.quantity;
+        for (const item of items) {
+          if (remainingBase <= 1e-9) break;
+          if (item.key !== key || item.quantity <= 0 || item.conv.base !== need.base) continue;
+          const takeBase = Math.min(remainingBase, item.quantity * item.conv.factor);
+          const takeQty = takeBase / item.conv.factor;
+          const left = Math.max(0, Math.round((item.quantity - takeQty) * 1000) / 1000);
+          if (left <= 0) {
+            await client.query(`DELETE FROM fridge_items WHERE id = $1`, [item.id]);
+          } else {
+            await client.query(`UPDATE fridge_items SET quantity = $2, updated_at = NOW() WHERE id = $1`, [item.id, left]);
+          }
+          item.quantity = left;
+          remainingBase -= takeBase;
+          const foodId = await FridgeItemModel.resolveFoodIdByName(item.name, client);
+          await FridgeItemModel.recordUsageEvent({
+            userId,
+            foodId,
+            fridgeItemId: item.id,
+            eventType: 'used',
+            quantity: Math.round(takeQty * 1000) / 1000,
+            unitId: item.unit_id,
+            recipeId: isNumericId(recipeId) ? Number(recipeId) : null,
+          }, client);
+        }
+      }
+    });
   }
 
   static async deductIngredientsBestEffort({ recipeId, userId, familyGroupId }) {
     const recipe = await this.findById({ id: recipeId, userId, familyGroupId });
     if (!recipe) return;
-    const familyUserIds = await FridgeItemModel.getFamilyUserIds(userId, familyGroupId);
-    for (const ing of recipe.nguyen_lieu) {
-      await FridgeItemModel.deductByName({
-        actingUserId: userId,
-        familyUserIds,
-        name: ing.ten_nguyen_lieu,
-        quantity: Number(ing.so_luong) || 1,
-        recipeId,
-      });
-    }
+    await this.deductRecipeIngredients({ recipe, recipeId, userId, familyGroupId });
   }
 
   static async markCooked({ recipeId, userId, familyGroupId }) {
     const result = await this.getMissingForRecipe({ recipeId, userId, familyGroupId });
-    if (!result) throw new Error('Không tìm thấy công thức');
-    if (result.missing.length) throw new Error('Không thể trừ đủ nguyên liệu');
-    const familyUserIds = await FridgeItemModel.getFamilyUserIds(userId, familyGroupId);
-    for (const ing of result.recipe.nguyen_lieu) {
-      await FridgeItemModel.deductByName({
-        actingUserId: userId,
-        familyUserIds,
-        name: ing.ten_nguyen_lieu,
-        quantity: Number(ing.so_luong) || 1,
-        recipeId,
-      });
+    if (!result) {
+      const error = new Error('Không tìm thấy công thức');
+      error.status = 404;
+      throw error;
     }
+    if (result.missing.length) {
+      throw new Error(`Tủ lạnh chưa đủ nguyên liệu. Thiếu: ${result.missing.map((m) => m.food_name).join(', ')}`);
+    }
+    await this.deductRecipeIngredients({ recipe: result.recipe, recipeId, userId, familyGroupId });
     // One summary 'cooked' event per cook action (not per ingredient) so
     // cooking directly from the recipe detail page ("Sau khi nấu") counts
     // toward "Công thức phổ biến", same as cooking via the meal plan.
@@ -525,8 +704,16 @@ class RecipeModel {
 
   static async createShoppingListFromRecipe({ recipeId, userId, familyGroupId, title }) {
     const result = await this.getMissingForRecipe({ recipeId, userId, familyGroupId });
-    if (!result) throw new Error('Không tìm thấy công thức');
-    if (!result.missing.length) throw new Error('Không thiếu nguyên liệu để tạo danh sách mua');
+    if (!result) {
+      const error = new Error('Không tìm thấy công thức');
+      error.status = 404;
+      throw error;
+    }
+    if (!result.missing.length) {
+      const error = new Error('Không thiếu nguyên liệu để tạo danh sách mua');
+      error.status = 400;
+      throw error;
+    }
     const list = await ShoppingService.createList({
       userId,
       familyId: familyGroupId,

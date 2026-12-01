@@ -52,6 +52,8 @@ type ShoppingState = {
 
   complete: (shopping_list_id: string, family_id: string) => Promise<void>;
 
+  cancel: (shopping_list_id: string, family_id: string) => Promise<void>;
+
 };
 
 
@@ -211,6 +213,20 @@ export const useShoppingStore = create<ShoppingState>((set, get) => ({
     await shoppingApi.complete(shopping_list_id, family_id);
 
     await get().load(family_id);
+
+  },
+
+  cancel: async (shopping_list_id, family_id) => {
+
+    await shoppingApi.cancel(shopping_list_id, family_id);
+
+    set((state) => ({
+
+      lists: state.lists.filter((l) => l.shopping_list_id !== shopping_list_id),
+
+      currentList: state.currentList?.shopping_list_id === shopping_list_id ? null : state.currentList,
+
+    }));
 
   },
 

@@ -87,6 +87,38 @@ class AdminNotificationModel {
   }
 
   /**
+   * Send a notification. With broadcast=true it is delivered to every active
+   * (non-deleted, non-admin) user; otherwise to the given user_ids.
+   * Returns the number of notification rows created.
+   */
+  static async send({ user_ids = [], broadcast = false, type = 'system', title, message, related_id = null }) {
+    let recipients;
+    if (broadcast) {
+      const { rows } = await query(
+        `SELECT id FROM users WHERE is_deleted = false AND LOWER(COALESCE(role, 'user')) = 'user'`
+      );
+      recipients = rows.map((r) => r.id);
+    } else {
+      const ids = [...new Set((user_ids || []).map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+      if (ids.length === 0) throw new Error('Vui lòng chọn ít nhất một người nhận.');
+      const { rows } = await query(
+        `SELECT id FROM users WHERE id = ANY($1::int[]) AND is_deleted = false`,
+        [ids]
+      );
+      recipients = rows.map((r) => r.id);
+      if (recipients.length === 0) throw new Error('Không tìm thấy người nhận hợp lệ.');
+    }
+    if (recipients.length === 0) return 0;
+
+    const { rowCount } = await query(
+      `INSERT INTO notifications (user_id, type, title, message, related_id)
+       SELECT uid, $2, $3, $4, $5 FROM UNNEST($1::int[]) AS uid`,
+      [recipients, type, title, message, related_id ?? null]
+    );
+    return rowCount;
+  }
+
+  /**
    * Mark a single notification as read.
    */
   static async markAsRead(id) {

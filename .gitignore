@@ -175,3 +175,7 @@ credentials.json
 
 .claude/
 CLAUDE.md
+
+# Embedded local PostgreSQL data
+backend/.local-db/
+!database/init/*.sql

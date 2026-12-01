@@ -1,6 +1,6 @@
 ﻿import { AlertCircle, CheckCircle2, Clock, Flame, Lightbulb, Play, Refrigerator, ScrollText, ShoppingCart, Star } from "lucide-react";
 import { useT } from "@/shared/store/languageStore";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useAuthStore } from "@/modules/auth/store/authStore";
 import { fridgeApi, type FridgeRow } from "@/modules/fridge/api/fridgeApi";
@@ -8,7 +8,8 @@ import { recipeApi, type RecipeDetail } from "@/modules/recipe/api/recipeApi";
 import { shoppingApi, type ShoppingListDetail } from "@/modules/shopping/api/shoppingApi";
 import { mealApi } from "@/modules/meal-plan/api/mealApi";
 import { familyApi } from "@/modules/family/api/familyApi";
-import type { FamilyActivity, MealPlanGroup, RecipeSuggestion, User } from "@/types";
+import { statisticsApi, type FamilyActivityRow } from "@/modules/statistics/api/statisticsApi";
+import type { MealPlanGroup, RecipeSuggestion, User } from "@/types";
 import { daysUntil, formatDate, relativeTime, todayIso } from "@/shared/utils/date";
 import { Button } from "@/components/ui/button";
 import { AppModal } from "@/shared/components/AppModal";
@@ -21,23 +22,23 @@ export function DashboardPage() {
   const [meals, setMeals] = useState<MealPlanGroup[]>([]);
   const [recipes, setRecipes] = useState<RecipeDetail[]>([]);
   const [suggestions, setSuggestions] = useState<RecipeSuggestion[]>([]);
-  const [activities, setActivities] = useState<FamilyActivity[]>([]);
+  const [activities, setActivities] = useState<FamilyActivityRow[]>([]);
   const [members, setMembers] = useState<User[]>([]);
-  const [activityDetail, setActivityDetail] = useState<FamilyActivity | null>(null);
+  const [activityDetail, setActivityDetail] = useState<FamilyActivityRow | null>(null);
   const t = useT();
 
   useEffect(() => {
     if (!family) return;
-    void Promise.all([
-      fridgeApi.list(family.family_id).then(setFridge),
-      shoppingApi.list(family.family_id).then(setShopping),
-      mealApi.grouped(family.family_id).then(setMeals),
-      recipeApi.list().then(setRecipes),
-      recipeApi.suggestions(family.family_id).then(setSuggestions),
-      familyApi.detail(family.family_id).then((data) => {
-        setActivities([...data.activities].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 4));
-        setMembers(data.members);
-      }),
+    // Each widget loads independently: one failing API must not blank the others.
+    const logError = (label: string) => (err: unknown) => console.warn(`[Dashboard] ${label} failed`, err);
+    void Promise.allSettled([
+      fridgeApi.list(family.family_id).then(setFridge).catch(logError("fridge")),
+      shoppingApi.list(family.family_id).then(setShopping).catch(logError("shopping")),
+      mealApi.grouped(family.family_id, { from: todayIso(), to: todayIso() }).then(setMeals).catch(logError("meals")),
+      recipeApi.list().then(setRecipes).catch(logError("recipes")),
+      recipeApi.suggestions(family.family_id).then(setSuggestions).catch(logError("suggestions")),
+      familyApi.detail(family.family_id).then((data) => setMembers(data.members)).catch(logError("family")),
+      statisticsApi.getFamilyActivities(family.family_id, 4).then(setActivities).catch(logError("activities")),
     ]);
   }, [family]);
 
@@ -61,12 +62,15 @@ export function DashboardPage() {
     if (days === 0) return "Hôm nay";
     return `${days} ngày`;
   }
-  const todayMeals = meals.filter((item) => item.meal_date === todayIso());
+  const mealOrder = ["Sáng", "Trưa", "Tối", "Bữa phụ"];
+  const todayMeals = meals
+    .filter((item) => item.meal_date === todayIso())
+    .sort((a, b) => mealOrder.indexOf(a.meal_type) - mealOrder.indexOf(b.meal_type));
 
-  const mealCards = useMemo(() => todayMeals.map((meal) => ({
+  const mealCards = todayMeals.map((meal) => ({
     meal,
     recipes: meal.recipe_ids.map((id) => recipes.find((recipe) => recipe.recipe_id === id)).filter(Boolean) as RecipeDetail[],
-  })), [todayMeals, recipes]);
+  }));
 
   const boughtCount = activeList?.items.filter((item) => item.item_status === "COMPLETED").length ?? 0;
   const progress = activeList?.items.length ? Math.round((boughtCount / activeList.items.length) * 100) : 0;
@@ -115,6 +119,11 @@ export function DashboardPage() {
             <div className="text-xs font-bold uppercase tracking-[0.18em] text-[#9188a1]">{t("mealPlanSection")}</div>
             <h2 className="mt-2 text-xl font-extrabold">Thực đơn hôm nay</h2>
             <div className="mt-5 grid gap-4 md:grid-cols-3">
+              {mealCards.length === 0 && (
+                <div className="rounded-[12px] bg-white p-5 text-sm text-[#766d86] md:col-span-3">
+                  Chưa có món nào cho hôm nay. <Link to="/meal-planner" className="font-bold text-[#7655aa]">Lên kế hoạch bữa ăn</Link>
+                </div>
+              )}
               {mealCards.map(({ meal, recipes: mealRecipes }) => (
                 <div key={`${meal.meal_date}-${meal.meal_type}`} className="overflow-hidden rounded-[12px] bg-white shadow-sm">
                   <div className="relative h-36">
@@ -125,7 +134,7 @@ export function DashboardPage() {
                   </div>
                   <div className="space-y-1 p-3 text-xs text-[#766d86]">
                     <div>{members.length || 1} người</div>
-                    <div>{meal.meal_type === "Trưa" ? "11:30" : meal.meal_type === "Tối" ? "18:00" : "Chưa đặt giờ"}</div>
+                    <div>{meal.meal_type === "Sáng" ? "07:00" : meal.meal_type === "Trưa" ? "11:30" : meal.meal_type === "Tối" ? "18:00" : "Chưa đặt giờ"}</div>
                   </div>
                 </div>
               ))}
@@ -156,6 +165,7 @@ export function DashboardPage() {
             <section className="rounded-[20px] bg-white p-6 shadow-card">
               <div className="mb-4 flex items-center justify-between"><b className="flex items-center gap-2"><span className="h-2 w-2 rounded-full bg-red-500" />Sắp hết hạn</b><Link to="/fridge" className="text-xs font-bold text-[#7655aa]">Mở tủ lạnh</Link></div>
               <div className="space-y-3">
+                {expiring.length === 0 && <p className="py-2 text-sm text-[#9188a1]">Không có thực phẩm nào sắp hết hạn.</p>}
                 {expiring.slice(0, 2).map((item) => { const days = daysUntil(item.expiry_date); return <div key={item.fridge_item_id} className="flex items-center gap-3 rounded-[12px] bg-[#fff0f1] p-3"><span className="text-2xl">{item.food.icon}</span><div className="flex-1"><b>{item.food.food_name}</b><p className="text-xs text-[#9a5f66]">Hết hạn: {formatDate(item.expiry_date)}</p></div><span className={`rounded-[8px] px-3 py-2 text-xs font-bold text-white ${days < 0 ? "bg-[#6b7280]" : "bg-[#ef3d3d]"}`}>{expiryLabel(days)}</span></div>; })}
               </div>
             </section>
@@ -174,7 +184,7 @@ export function DashboardPage() {
                 <div className="flex items-start gap-3 rounded-xl bg-white/15 p-3">
                   <span className="mt-0.5 text-xl">⏰</span>
                   <p className="text-sm">
-                    Sử dụng <strong>{expiring[0]?.food.food_name}</strong> trước ngày <strong>{expiring[0] ? expiring[0].expiry_date : ""}</strong> để tránh lãng phí.
+                    Sử dụng <strong>{expiring[0]?.food.food_name}</strong> trước ngày <strong>{expiring[0] ? formatDate(expiring[0].expiry_date) : ""}</strong> để tránh lãng phí.
                   </p>
                 </div>
               )}
@@ -202,12 +212,13 @@ export function DashboardPage() {
           <p className="text-sm text-[#746d82]">{t("activityFeedSub")}</p>
           <div className="relative mt-6 space-y-4 pl-14">
             <div className="absolute bottom-0 left-6 top-2 w-px bg-[#e6e0ef]" />
+            {activities.length === 0 && <p className="text-sm text-[#9188a1]">Chưa có hoạt động nào.</p>}
             {activities.map((activity) => {
-              const member = members.find((item) => item.user_id === activity.user_id);
+              const member = members.find((item) => String(item.user_id) === String(activity.user_id));
               return (
                 <button key={activity.id} type="button" onClick={() => setActivityDetail(activity)} className="relative w-full rounded-[14px] border border-[#eee9f5] p-4 text-left transition hover:border-[#cfc3e4] hover:bg-[#faf8fd]">
                   <div className="absolute -left-[46px] grid h-9 w-9 place-items-center rounded-full border-2 border-[#ffbd2c] bg-white"><ActivityIcon type={activity.action_type} /></div>
-                  <div className="flex justify-between gap-3"><div><b className="text-[#e0a323]">{member?.full_name ?? "Thành viên"}</b> <span className="rounded-full bg-[#f5f3f8] px-2 py-1 text-xs text-[#9188a1]">thành viên</span></div><span className="text-xs text-[#9188a1]">{relativeTime(activity.created_at)}</span></div>
+                  <div className="flex justify-between gap-3"><div><b className="text-[#e0a323]">{member?.full_name ?? activity.user_name ?? "Thành viên"}</b> <span className="rounded-full bg-[#f5f3f8] px-2 py-1 text-xs text-[#9188a1]">thành viên</span></div><span className="text-xs text-[#9188a1]">{relativeTime(activity.created_at)}</span></div>
                   <p className="mt-2 text-sm">{activity.message}</p>
                 </button>
               );
@@ -218,7 +229,7 @@ export function DashboardPage() {
       <AppModal open={Boolean(activityDetail)} onOpenChange={(open) => !open && setActivityDetail(null)} type="info" title="Chi tiết hoạt động" secondaryLabel="Đóng">
         {activityDetail && (
           <div className="space-y-2 text-sm">
-            <DetailRow label={t("actorLabel")} value={members.find((item) => item.user_id === activityDetail.user_id)?.full_name ?? "Thành viên"} />
+            <DetailRow label={t("actorLabel")} value={members.find((item) => String(item.user_id) === String(activityDetail.user_id))?.full_name ?? activityDetail.user_name ?? "Thành viên"} />
             <DetailRow label={t("actionLabel")} value={activityDetail.message} />
             <DetailRow label={t("targetLabel")} value={activityDetail.target ?? activityDetail.action_type} />
             <DetailRow label={t("quantityLabel")} value={activityDetail.quantity ? String(activityDetail.quantity) : "-"} />

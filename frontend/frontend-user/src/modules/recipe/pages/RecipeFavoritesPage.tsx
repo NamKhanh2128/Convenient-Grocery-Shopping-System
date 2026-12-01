@@ -56,7 +56,11 @@ export function RecipeFavoritesPage() {
                   <Button
                     size="icon"
                     variant="ghost"
-                    onClick={() => void toggleFavorite(recipe.recipe_id, false, family.family_id)}
+                    onClick={() =>
+                      toggleFavorite(recipe.recipe_id, false, family.family_id).catch((err) =>
+                        toast.error(err instanceof Error ? err.message : "Không thể bỏ yêu thích"),
+                      )
+                    }
                   >
                     <Heart className="fill-red-500 text-red-500" />
                   </Button>

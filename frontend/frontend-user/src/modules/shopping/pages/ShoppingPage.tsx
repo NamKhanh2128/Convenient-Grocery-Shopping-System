@@ -18,7 +18,11 @@ export function ShoppingPage() {
   const { lists, load, complete, deleteList, loading } = useShoppingStore();
   const [tab, setTab] = useState<Tab>("today");
   const [completeId, setCompleteId] = useState<string | null>(null);
-  useEffect(() => { void load(family.family_id); }, [family.family_id, load]);
+  useEffect(() => {
+    load(family.family_id).catch((error: unknown) => {
+      toast.error(error instanceof Error ? error.message : "Không thể tải danh sách mua sắm.");
+    });
+  }, [family.family_id, load]);
 
   const filtered = useMemo(() => lists.filter((list) => {
     if (tab === "done") return list.status === "DONE";

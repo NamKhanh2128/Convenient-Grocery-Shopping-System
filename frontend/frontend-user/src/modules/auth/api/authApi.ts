@@ -9,6 +9,8 @@ function normalizeApiOrigin(value?: string) {
 const API_BASE_URL = normalizeApiOrigin(import.meta.env.VITE_API_BASE_URL);
 const ACCESS_TOKEN_KEY = "nateat.token";
 const REFRESH_TOKEN_KEY = "nateat.refreshToken";
+// Legacy offline-mode session; apiClient prefers it over the real token, so never leave a stale one behind.
+const LEGACY_SESSION_KEY = "nateat.session";
 
 type AuthResponse = {
   message?: string;
@@ -18,17 +20,27 @@ type AuthResponse = {
 };
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...(options.headers ?? {}),
-    },
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      ...options,
+      headers: {
+        "Content-Type": "application/json",
+        ...(options.headers ?? {}),
+      },
+    });
+  } catch {
+    // Network failure (backend down / CORS): surface a Vietnamese message instead of "Failed to fetch".
+    const error = new Error("Không thể kết nối tới máy chủ.") as Error & { status?: number };
+    error.status = 0;
+    throw error;
+  }
 
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(data.message || "Khong the ket noi toi may chu.");
+    const error = new Error(data.message || "Không thể kết nối tới máy chủ.") as Error & { status?: number };
+    error.status = response.status;
+    throw error;
   }
 
   return data as T;
@@ -46,11 +58,13 @@ function authedRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 function saveSession(accessToken: string, refreshToken?: string) {
+  localStorage.removeItem(LEGACY_SESSION_KEY);
   localStorage.setItem(ACCESS_TOKEN_KEY, accessToken);
   if (refreshToken) localStorage.setItem(REFRESH_TOKEN_KEY, refreshToken);
 }
 
 function clearSession() {
+  localStorage.removeItem(LEGACY_SESSION_KEY);
   localStorage.removeItem(ACCESS_TOKEN_KEY);
   localStorage.removeItem(REFRESH_TOKEN_KEY);
 }
@@ -63,7 +77,7 @@ export const authApi = {
       body: JSON.stringify({ email: payload.email, password: payload.password }),
     });
 
-    if (!data.accessToken || !data.user) throw new Error("Dang nhap that bai.");
+    if (!data.accessToken || !data.user) throw new Error("Đăng nhập thất bại.");
     saveSession(data.accessToken, data.refreshToken);
     if (payload.remember) localStorage.setItem("nateat.remembered_email", payload.email);
     else localStorage.removeItem("nateat.remembered_email");
@@ -78,10 +92,11 @@ export const authApi = {
         full_name: payload.full_name,
         email: payload.email,
         password: payload.password,
+        phone: payload.phone?.trim() || undefined,
       }),
     });
 
-    if (!data.user) throw new Error("Dang ky that bai.");
+    if (!data.user) throw new Error("Đăng ký thất bại.");
     return { token: "", user: data.user, family: null };
   },
   async refreshAccessToken(): Promise<string | null> {
@@ -109,7 +124,10 @@ export const authApi = {
         method: "GET",
         headers: { Authorization: `Bearer ${token}` },
       });
-    } catch {
+    } catch (error) {
+      // Only a 401 means the access token expired; for network/server errors keep the
+      // stored session so a backend restart doesn't log the user out.
+      if ((error as { status?: number }).status !== 401) throw error;
       // Access token likely expired — try to refresh with the 7-day refresh token.
       const newToken = await this.refreshAccessToken();
       if (!newToken) {
@@ -145,7 +163,7 @@ export const authApi = {
       body: JSON.stringify(payload),
     });
 
-    if (!data.user) throw new Error(data.message || "Cap nhat ho so that bai.");
+    if (!data.user) throw new Error(data.message || "Cập nhật hồ sơ thất bại.");
     return data.user;
   },
   async changePassword(_user_id: string, payload: { old_password: string; new_password: string }) {

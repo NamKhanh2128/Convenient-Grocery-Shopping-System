@@ -77,8 +77,12 @@ export function UnitListPage() {
       setSelectedIds([]);
       setBulkDeleteOpen(false);
       await loadUnits();
-    } catch {
-      toast.error("Không thể xóa loạt đơn vị.");
+    } catch (error) {
+      toast.error(error instanceof Error && error.message ? error.message : "Không thể xóa loạt đơn vị.");
+      // some items may already have been deleted before the failing one
+      setSelectedIds([]);
+      setBulkDeleteOpen(false);
+      await loadUnits();
     } finally {
       setActionLoading(false);
     }

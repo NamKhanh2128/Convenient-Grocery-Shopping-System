@@ -61,7 +61,7 @@ class AdminShoppingController {
   static async updateItem(req, res) {
     try {
       const { is_purchased, item_status, bought_quantity, remaining_quantity } = req.body;
-      await AdminShoppingModel.updateItem(req.params.itemId, { is_purchased, item_status, bought_quantity, remaining_quantity });
+      await AdminShoppingModel.updateItem(req.params.itemId, { is_purchased, item_status, bought_quantity, remaining_quantity }, req.params.id);
       const list = await AdminShoppingModel.getById(req.params.id);
       return res.status(200).json({ success: true, data: list, message: 'Cập nhật mục mua sắm thành công.' });
     } catch (err) {
@@ -72,7 +72,7 @@ class AdminShoppingController {
 
   static async removeItem(req, res) {
     try {
-      await AdminShoppingModel.deleteItem(req.params.itemId);
+      await AdminShoppingModel.deleteItem(req.params.itemId, req.params.id);
       const list = await AdminShoppingModel.getById(req.params.id);
       return res.status(200).json({ success: true, data: list, message: 'Đã xóa mục mua sắm.' });
     } catch (err) {

@@ -14,6 +14,9 @@ class AdminRecipeCategoryController {
 
   static async getById(req, res) {
     try {
+      if (!/^\d+$/.test(String(req.params.id))) {
+        return res.status(404).json({ success: false, message: 'Không tìm thấy danh mục công thức.' });
+      }
       const category = await AdminRecipeCategoryModel.getById(req.params.id);
       if (!category) return res.status(404).json({ success: false, message: 'Không tìm thấy danh mục công thức.' });
       return res.status(200).json({ success: true, data: category });

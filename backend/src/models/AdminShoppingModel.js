@@ -1,6 +1,21 @@
 const { query, pool } = require('../config/db');
 
 const LIST_COLUMNS = 'sl.id, sl.user_id, sl.group_id, sl.list_type, sl.name, sl.plan_date, sl.status, sl.assigned_user_id, sl.created_at, sl.updated_at';
+
+// DATE columns come back from pg as JS Dates at local midnight; JSON would turn
+// them into UTC timestamps (e.g. 2026-11-30 -> "2026-11-29T17:00:00.000Z" in
+// UTC+7), which the admin UI slices to the wrong day. Send plain YYYY-MM-DD.
+function toDateOnly(value) {
+  if (!value) return value ?? null;
+  if (value instanceof Date) {
+    const y = value.getFullYear();
+    const m = String(value.getMonth() + 1).padStart(2, '0');
+    const d = String(value.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  return String(value).slice(0, 10);
+}
+
 const ITEM_COLUMNS = 'sli.id, sli.shopping_list_id, sli.food_id, sli.name, sli.quantity, sli.unit_id, sli.category_id, sli.is_purchased, sli.purchased_by, sli.purchased_at, sli.bought_quantity, sli.remaining_quantity, sli.item_status, sli.inventory_synced_quantity, sli.bought_status, sli.created_at';
 
 class AdminShoppingModel {
@@ -78,11 +93,29 @@ class AdminShoppingModel {
     if (!current.rows[0]) throw new Error('Không tìm thấy danh sách mua sắm.');
     const row = current.rows[0];
 
+    if (name !== undefined && name !== null && !String(name).trim()) {
+      throw new Error('Tên danh sách mua sắm không được để trống.');
+    }
+    if (status !== undefined && status !== null && !['active', 'completed', 'cancelled'].includes(status)) {
+      throw new Error('Trạng thái danh sách không hợp lệ (active / completed / cancelled).');
+    }
+    const nextPlanDate = plan_date === '' ? null : plan_date;
+    if (nextPlanDate !== undefined && nextPlanDate !== null && !/^\d{4}-\d{2}-\d{2}/.test(String(nextPlanDate))) {
+      throw new Error('Ngày kế hoạch không hợp lệ (YYYY-MM-DD).');
+    }
+    const nextAssigned = assigned_user_id === '' ? null : assigned_user_id;
+    if (nextAssigned !== undefined && nextAssigned !== null) {
+      const u = Number.isInteger(Number(nextAssigned))
+        ? await query(`SELECT id FROM users WHERE id = $1 AND is_deleted = false`, [Number(nextAssigned)])
+        : { rows: [] };
+      if (!u.rows[0]) throw new Error('Người được giao không tồn tại.');
+    }
+
     const next = {
-      name: name !== undefined && name !== null ? name : row.name,
-      status: status !== undefined ? status : row.status,
-      plan_date: plan_date !== undefined ? plan_date : row.plan_date,
-      assigned_user_id: assigned_user_id !== undefined ? assigned_user_id : row.assigned_user_id,
+      name: name !== undefined && name !== null ? String(name).trim() : row.name,
+      status: status !== undefined && status !== null ? status : row.status,
+      plan_date: nextPlanDate !== undefined ? nextPlanDate : row.plan_date,
+      assigned_user_id: nextAssigned !== undefined ? nextAssigned : row.assigned_user_id,
     };
 
     await query(
@@ -126,34 +159,65 @@ class AdminShoppingModel {
     }
   }
 
-  static async updateItem(itemId, { is_purchased, item_status, bought_quantity, remaining_quantity }) {
-    const current = await query(`SELECT * FROM shopping_list_items WHERE id = $1`, [itemId]);
+  static async updateItem(itemId, { is_purchased, item_status, bought_quantity, remaining_quantity }, listId = null) {
+    const current = listId
+      ? await query(`SELECT * FROM shopping_list_items WHERE id = $1 AND shopping_list_id = $2`, [itemId, listId])
+      : await query(`SELECT * FROM shopping_list_items WHERE id = $1`, [itemId]);
     if (!current.rows[0]) throw new Error('Không tìm thấy mục mua sắm.');
     const row = current.rows[0];
 
-    const nextIsPurchased = is_purchased !== undefined ? Boolean(is_purchased) : (row.is_purchased === true || row.is_purchased === 't');
-    const nextItemStatus = item_status !== undefined ? item_status : row.item_status;
-    const nextBoughtQty = bought_quantity !== undefined ? bought_quantity : row.bought_quantity;
-    const nextRemainingQty = remaining_quantity !== undefined ? remaining_quantity : row.remaining_quantity;
-    const nextPurchasedAt = is_purchased !== undefined
-      ? (nextIsPurchased ? (row.purchased_at || new Date()) : null)
-      : row.purchased_at;
+    const VALID_STATUSES = ['PENDING', 'PARTIAL', 'COMPLETED'];
+    const normalizedStatus = item_status !== undefined && item_status !== null
+      ? String(item_status).toUpperCase()
+      : undefined;
+    if (normalizedStatus !== undefined && !VALID_STATUSES.includes(normalizedStatus)) {
+      throw new Error('Trạng thái mục mua sắm không hợp lệ (PENDING / PARTIAL / COMPLETED).');
+    }
+
+    const quantity = Number(row.quantity) || 0;
+    const wasPurchased = row.is_purchased === true || row.is_purchased === 't';
+    let nextIsPurchased = is_purchased !== undefined ? Boolean(is_purchased) : wasPurchased;
+    let nextItemStatus = normalizedStatus !== undefined ? normalizedStatus : row.item_status;
+    let nextBoughtQty = bought_quantity !== undefined ? bought_quantity : row.bought_quantity;
+    let nextRemainingQty = remaining_quantity !== undefined ? remaining_quantity : row.remaining_quantity;
+
+    // Keep is_purchased / item_status / quantities consistent with each other
+    // (the user app reads item_status + bought/remaining quantities).
+    if (is_purchased !== undefined && normalizedStatus === undefined) {
+      nextItemStatus = nextIsPurchased ? 'COMPLETED' : 'PENDING';
+    } else if (normalizedStatus !== undefined && is_purchased === undefined) {
+      nextIsPurchased = normalizedStatus === 'COMPLETED';
+    }
+    if (bought_quantity === undefined && remaining_quantity === undefined) {
+      if (nextItemStatus === 'COMPLETED') {
+        nextBoughtQty = quantity;
+        nextRemainingQty = 0;
+      } else if (nextItemStatus === 'PENDING') {
+        nextBoughtQty = 0;
+        nextRemainingQty = quantity;
+      }
+    }
+
+    const nextPurchasedAt = nextIsPurchased ? (row.purchased_at || new Date()) : null;
 
     await query(
       `UPDATE shopping_list_items SET
-         is_purchased = $1, item_status = $2, bought_quantity = $3, remaining_quantity = $4, purchased_at = $5
+         is_purchased = $1, item_status = $2, bought_quantity = $3, remaining_quantity = $4, purchased_at = $5,
+         bought_status = $1
        WHERE id = $6`,
       [nextIsPurchased, nextItemStatus, nextBoughtQty, nextRemainingQty, nextPurchasedAt, itemId]
     );
   }
 
-  static async deleteItem(itemId) {
-    const { rowCount } = await query(`DELETE FROM shopping_list_items WHERE id = $1`, [itemId]);
+  static async deleteItem(itemId, listId = null) {
+    const { rowCount } = listId
+      ? await query(`DELETE FROM shopping_list_items WHERE id = $1 AND shopping_list_id = $2`, [itemId, listId])
+      : await query(`DELETE FROM shopping_list_items WHERE id = $1`, [itemId]);
     if (rowCount === 0) throw new Error('Không tìm thấy mục mua sắm.');
   }
 
   static async getUsers() {
-    const { rows } = await query(`SELECT id, full_name, email FROM users ORDER BY full_name ASC`);
+    const { rows } = await query(`SELECT id, full_name, email FROM users WHERE is_deleted = false ORDER BY full_name ASC`);
     return rows;
   }
 
@@ -164,7 +228,7 @@ class AdminShoppingModel {
       group_id: row.group_id,
       list_type: row.list_type,
       name: row.name,
-      plan_date: row.plan_date,
+      plan_date: toDateOnly(row.plan_date),
       status: row.status,
       assigned_user_id: row.assigned_user_id,
       created_at: row.created_at,

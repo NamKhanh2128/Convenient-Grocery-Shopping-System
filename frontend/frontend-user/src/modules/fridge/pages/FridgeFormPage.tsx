@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Save } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { useNavigate, useParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -14,7 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { foodApi } from "@/shared/api/foodApi";
 import type { Food } from "@/types";
 import { foodLocations } from "@/shared/constants/options";
-import { fridgeFormSchema } from "../schema";
+import { fridgeFormSchema, makeFridgeFormSchema } from "../schema";
 import { getErrorMessage } from "@/shared/utils/errors";
 import { todayIso } from "@/shared/utils/date";
 import { fridgeApi } from "../api/fridgeApi";
@@ -33,8 +33,11 @@ export function FridgeFormPage({ mode }: { mode: "add" | "edit" }) {
     confidence: "high" | "medium" | "low";
   } | null>(null);
   const current = useMemo(() => items.find((item) => item.fridge_item_id === id), [items, id]);
+  const currentExpiryRef = useRef<string | undefined>(undefined);
+  currentExpiryRef.current = mode === "edit" ? current?.expiry_date : undefined;
+  const schema = useMemo(() => makeFridgeFormSchema(() => currentExpiryRef.current), []);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { control, register, handleSubmit, reset, watch, setValue, formState: { errors, isSubmitting } } = useForm<Values>({ resolver: zodResolver(fridgeFormSchema) as any, defaultValues: { food_id: "", quantity: 1, expiry_date: todayIso(), location: "Ngăn mát" } });
+  const { control, register, handleSubmit, reset, watch, setValue, formState: { errors, isSubmitting } } = useForm<Values>({ resolver: zodResolver(schema) as any, defaultValues: { food_id: "", quantity: 1, expiry_date: todayIso(), location: "Ngăn mát" } });
   const selectedFoodId = watch("food_id");
 
   useEffect(() => { void foodApi.list().then(setFoods); void load(family.family_id); }, [family.family_id, load]);

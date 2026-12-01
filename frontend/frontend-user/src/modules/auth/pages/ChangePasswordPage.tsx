@@ -15,9 +15,13 @@ export function ChangePasswordPage() {
   const { register, handleSubmit, reset, formState: { errors, isSubmitting } } = useForm<Values>({ resolver: zodResolver(changePasswordSchema) });
 
   async function onSubmit(values: Values) {
-    await changePassword({ old_password: values.old_password, new_password: values.new_password });
-    reset();
-    toast.success("Đã đổi mật khẩu.");
+    try {
+      await changePassword({ old_password: values.old_password, new_password: values.new_password });
+      reset();
+      toast.success("Đã đổi mật khẩu.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Đổi mật khẩu thất bại.");
+    }
   }
 
   return (

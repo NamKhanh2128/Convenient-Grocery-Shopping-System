@@ -42,6 +42,7 @@ type BackendShoppingList = {
   list_type?: string;
   status?: string;
   user_id?: number;
+  assigned_user_id?: number | string | null;
   items?: BackendShoppingItem[];
 };
 
@@ -106,6 +107,7 @@ function mapBackendList(row: BackendShoppingList, family_id: string): ShoppingLi
     list_type: row.list_type === "weekly" ? "weekly" : "daily",
     status: row.status === "DONE" || row.status === "completed" ? "DONE" : "DRAFT",
     created_by: String(row.user_id || ""),
+    assigned_user_id: row.assigned_user_id != null ? String(row.assigned_user_id) : undefined,
     items: (row.items || []).map(mapBackendItem),
   };
 }
@@ -160,7 +162,10 @@ async function backendList(family_id: string): Promise<ShoppingListDetail[]> {
     params: { status: "all", familyGroupId: family_id },
   });
   const rows = res.data.data || [];
-  return rows.map((row) => mapBackendList(row, family_id));
+  // Cancelled lists (set by admin) are not part of the user's active/done workflow.
+  return rows
+    .filter((row) => row.status !== "CANCELLED" && row.status !== "cancelled")
+    .map((row) => mapBackendList(row, family_id));
 }
 
 async function backendDetail(shopping_list_id: string, family_id: string): Promise<ShoppingListDetail> {
@@ -276,7 +281,9 @@ export const shoppingApi = {
     if (useShoppingBackend && family_id) {
       const body = toBackendCreateItems([payload])[0];
       try {
-        await apiClient.post(`/shopping-lists/${shopping_list_id}/items`, body);
+        await apiClient.post(`/shopping-lists/${shopping_list_id}/items`, body, {
+          params: { familyGroupId: family_id },
+        });
         return;
       } catch (error) {
         throw new Error(apiError(error));
@@ -366,9 +373,11 @@ export const shoppingApi = {
     validateQuantity(boughtQuantity);
     if (useShoppingBackend && family_id && shopping_list_id) {
       try {
-        await apiClient.patch(`/shopping-lists/${shopping_list_id}/items/${item_id}/purchased`, {
-          bought_quantity: boughtQuantity,
-        });
+        await apiClient.patch(
+          `/shopping-lists/${shopping_list_id}/items/${item_id}/purchased`,
+          { bought_quantity: boughtQuantity },
+          { params: { familyGroupId: family_id } },
+        );
         return;
       } catch (error) {
         throw new Error(apiError(error));
@@ -407,7 +416,9 @@ export const shoppingApi = {
   async complete(shopping_list_id: string, family_id?: string) {
     if (useShoppingBackend && family_id) {
       try {
-        await apiClient.patch(`/shopping-lists/${shopping_list_id}/complete`);
+        await apiClient.patch(`/shopping-lists/${shopping_list_id}/complete`, undefined, {
+          params: { familyGroupId: family_id },
+        });
         return;
       } catch (error) {
         throw new Error(apiError(error));
@@ -424,5 +435,21 @@ export const shoppingApi = {
     const session = getSession();
     if (session) addActivity(state, list.family_id, session.user_id, "shopping", "hoàn tất danh sách mua sắm");
     saveDb(state);
+  },
+
+  // Cancelled lists are hidden from the user's tabs (see backendList), so the
+  // mock fallback simply removes the list.
+  async cancel(shopping_list_id: string, family_id?: string) {
+    if (useShoppingBackend && family_id) {
+      try {
+        await apiClient.patch(`/shopping-lists/${shopping_list_id}/cancel`, undefined, {
+          params: { familyGroupId: family_id },
+        });
+        return;
+      } catch (error) {
+        throw new Error(apiError(error));
+      }
+    }
+    await shoppingApi.deleteList(shopping_list_id, family_id);
   },
 };

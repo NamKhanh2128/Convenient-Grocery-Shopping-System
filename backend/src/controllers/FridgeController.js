@@ -1,19 +1,18 @@
 const FridgeItemModel = require('../models/FridgeItemModel');
+const { logActivity } = require('../utils/logActivity');
 
-const STORAGE_LOCATIONS = FridgeItemModel.getStorageLocations();
+const STORAGE_LOCATIONS = [...FridgeItemModel.getStorageLocations(), 'fridge', 'freezer', 'door'];
 
 function getUserContext(req) {
   return {
     userId: req.user.id ?? req.user.user_id,
-    // `authRequired` resolves the family group and exposes it as
-    // `family_group_id` / `family_id`. Falling back to query/body keeps the
-    // explicit-override behaviour the controller already supported.
+    // `authRequired` resolves the family group from the DB. Never trust a
+    // client-supplied familyGroupId (query/body) — it would let any user read
+    // another family's fridge.
     familyGroupId:
       req.user.family_group_id ||
       req.user.family_id ||
       req.user.familyGroupId ||
-      req.query.familyGroupId ||
-      req.body?.familyGroupId ||
       null,
   };
 }
@@ -43,13 +42,14 @@ function validateCreateBody(body) {
   return errors;
 }
 
-function validateUpdateBody(body) {
+function validateUpdateBody(body, existing = null) {
   const errors = [];
   if (body.name !== undefined && !String(body.name).trim()) errors.push('Tên thực phẩm không được rỗng');
   if (body.name && String(body.name).length > 255) errors.push('Tên thực phẩm tối đa 255 ký tự');
   if (body.quantity !== undefined && Number(body.quantity) <= 0) errors.push('Số lượng phải là số dương');
   if (body.unit !== undefined && !String(body.unit).trim()) errors.push('Đơn vị không được rỗng');
-  if (body.expiryDate && isPastDate(body.expiryDate)) {
+  // Allow re-sending an already-past expiry unchanged (editing quantity of an expired item).
+  if (body.expiryDate && body.expiryDate !== existing?.expiryDate && isPastDate(body.expiryDate)) {
     errors.push('Ngày hết hạn không được là ngày trong quá khứ');
   }
   if (body.storageLocation !== undefined && !STORAGE_LOCATIONS.includes(body.storageLocation)) {
@@ -129,11 +129,17 @@ class FridgeController {
           storageLocation: req.body.storageLocation,
           categoryId: req.body.categoryId || null,
           notes: req.body.notes || null,
-          familyGroupId: req.body.familyGroupId || familyGroupId,
+          familyGroupId,
         },
         userId,
       );
 
+      if (familyGroupId) {
+        // Use the stored unit/name (unknown units are normalized, e.g. "con" -> "miếng").
+        const itemName = item?.name || String(req.body.name).trim();
+        const itemUnit = item?.unit || String(req.body.unit).trim();
+        logActivity({ familyId: familyGroupId, userId, actionType: 'fridge', message: `đã thêm ${Number(req.body.quantity)} ${itemUnit} ${itemName} vào tủ lạnh`, target: itemName, quantity: Number(req.body.quantity) });
+      }
       return res.status(201).json({
         success: true,
         data: { item },
@@ -150,15 +156,15 @@ class FridgeController {
 
   static async updateItem(req, res) {
     try {
-      const errors = validateUpdateBody(req.body);
-      if (errors.length) {
-        return res.status(400).json({ success: false, message: errors.join('. ') });
-      }
-
       const { userId, familyGroupId } = getUserContext(req);
       const existing = await FridgeItemModel.findById(req.params.id, userId, familyGroupId);
       if (!existing) {
         return res.status(404).json({ success: false, message: 'Không tìm thấy thực phẩm' });
+      }
+
+      const errors = validateUpdateBody(req.body, existing);
+      if (errors.length) {
+        return res.status(400).json({ success: false, message: errors.join('. ') });
       }
 
       const item = await FridgeItemModel.update(
@@ -171,7 +177,6 @@ class FridgeController {
           storageLocation: req.body.storageLocation,
           categoryId: req.body.categoryId,
           notes: req.body.notes,
-          familyGroupId: req.body.familyGroupId,
         },
         userId,
         familyGroupId,
@@ -234,6 +239,7 @@ class FridgeController {
       }
 
       const { userId, familyGroupId } = getUserContext(req);
+      const before = await FridgeItemModel.findById(req.params.id, userId, familyGroupId).catch(() => null);
       const result = await FridgeItemModel.updateQuantity(
         req.params.id,
         Number(quantityUsed),
@@ -246,6 +252,10 @@ class FridgeController {
         return res.status(404).json({ success: false, message: 'Không tìm thấy thực phẩm' });
       }
 
+      if (familyGroupId && action === 'use') {
+        const itemName = before?.name || result.item?.name || 'thực phẩm';
+        logActivity({ familyId: familyGroupId, userId, actionType: 'fridge', message: `đã sử dụng ${Number(quantityUsed)} ${itemName} trong tủ lạnh`, target: itemName, quantity: Number(quantityUsed) });
+      }
       return res.status(200).json({
         success: true,
         data: { item: result.item, deleted: result.deleted },

@@ -20,9 +20,10 @@ export function RecipePublicPage() {
       .finally(() => setLoading(false));
   }, []);
 
-  const filtered = recipes.filter((r) =>
-    !search.trim() || r.recipe_name.toLowerCase().includes(search.trim().toLowerCase()),
-  );
+  // Accent-insensitive, like the backend search ("pho" finds "Phở bò").
+  const fold = (value: string) =>
+    value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").toLowerCase().trim();
+  const filtered = recipes.filter((r) => !search.trim() || fold(r.recipe_name).includes(fold(search)));
 
   return (
     <>

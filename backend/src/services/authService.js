@@ -11,7 +11,9 @@ const DEFAULT_ACCESS_EXPIRES_IN = '1h';
 const DEFAULT_REFRESH_EXPIRES_IN = '7d';
 const MAX_FAILED_LOGIN_ATTEMPTS = Number(process.env.MAX_FAILED_LOGIN_ATTEMPTS || 5);
 const PASSWORD_RESET_TOKEN_TTL_MS = Number(process.env.PASSWORD_RESET_TOKEN_TTL_MINUTES || 60) * 60 * 1000;
-const FRONTEND_USER_URL = process.env.FRONTEND_USER_URL || 'https://convenient-grocery-shopping-system.vercel.app';
+const FRONTEND_USER_URL = process.env.FRONTEND_USER_URL || 'http://localhost:5173';
+const FRONTEND_ADMIN_URL = process.env.FRONTEND_ADMIN_URL || 'http://localhost:5174';
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const u = authSchema.user;
 
 function hashToken(token) {
@@ -252,17 +254,18 @@ async function updateUserProfile(userId, fields) {
   return findUserById(userId);
 }
 
-async function createUser({ fullName, email, passwordHash, passwordPlain = null }) {
+async function createUser({ fullName, email, passwordHash, passwordPlain = null, phone = null }) {
   const { rows } = await pool.query(
-    `INSERT INTO ${u.table} (${u.fullName}, ${u.email}, ${u.password}, password_plain, ${u.role})
-     VALUES ($1, $2, $3, $4, 'user')
+    `INSERT INTO ${u.table} (${u.fullName}, ${u.email}, ${u.password}, password_plain, ${u.role}, phone)
+     VALUES ($1, $2, $3, $4, 'user', $5)
      RETURNING
       ${u.id} AS user_id,
       ${u.fullName} AS full_name,
       ${u.email} AS email,
       ${u.role} AS role,
-      phone`,
-    [fullName, email, passwordHash, passwordPlain]
+      phone,
+      avatar_url`,
+    [fullName, email, passwordHash, passwordPlain, phone]
   );
 
   return normalizeUser(rows[0]);
@@ -322,6 +325,8 @@ const authTokenService = {
         user_id: String(user.user_id),
         email: user.email,
         role: user.role,
+        // Random id so two logins in the same second never produce the same refresh token.
+        jti: crypto.randomBytes(8).toString('hex'),
       },
       getRequiredEnv('JWT_SECRET_REFRESH', 'JWT_SECRET'),
       { expiresIn: process.env.REFRESH_TOKEN_EXPIRES_IN || DEFAULT_REFRESH_EXPIRES_IN }
@@ -343,9 +348,13 @@ const authTokenService = {
 };
 
 const authService = {
-  async register({ full_name, email, password }) {
+  async register({ full_name, email, password, phone }) {
     if (isBlank(full_name) || isBlank(email) || isBlank(password)) {
       return { status: 400, body: { message: MISSING_INFO_MESSAGE } };
+    }
+
+    if (!EMAIL_PATTERN.test(String(email).trim())) {
+      return { status: 400, body: { message: 'Email không hợp lệ' } };
     }
 
     await ensureUserExtraSchema();
@@ -362,6 +371,7 @@ const authService = {
       email: normalizedEmail,
       passwordHash,
       passwordPlain: String(password),
+      phone: isBlank(phone) ? null : String(phone).trim(),
     });
 
     return { status: 201, body: { message: 'Đăng ký thành công', user } };
@@ -471,7 +481,7 @@ const authService = {
     return { status: 200, body: { message: 'Đăng xuất thành công' } };
   },
 
-  async forgotPassword({ email }) {
+  async forgotPassword({ email, app }) {
     if (isBlank(email)) {
       return { status: 400, body: { message: MISSING_INFO_MESSAGE } };
     }
@@ -487,7 +497,8 @@ const authService = {
     }
 
     const rawToken = await createPasswordResetToken(user.user_id);
-    const resetUrl = `${FRONTEND_USER_URL}/reset-password?token=${rawToken}`;
+    const baseUrl = app === 'admin' ? FRONTEND_ADMIN_URL : FRONTEND_USER_URL;
+    const resetUrl = `${baseUrl}/reset-password?token=${rawToken}`;
     await emailService.sendPasswordResetEmail(user.email, resetUrl);
 
     return genericResponse;
@@ -530,7 +541,8 @@ const authService = {
 
     const isPasswordValid = await bcrypt.compare(String(oldPassword), record.password);
     if (!isPasswordValid) {
-      return { status: 401, body: { message: 'Mật khẩu hiện tại không đúng' } };
+      // 400 (not 401): a wrong current password must not look like an expired session to clients.
+      return { status: 400, body: { message: 'Mật khẩu hiện tại không đúng' } };
     }
 
     const passwordHash = await bcrypt.hash(String(newPassword), 10);
@@ -562,6 +574,9 @@ const authService = {
         return { status: 400, body: { message: MISSING_INFO_MESSAGE } };
       }
       const normalizedEmail = String(email).trim().toLowerCase();
+      if (!EMAIL_PATTERN.test(normalizedEmail)) {
+        return { status: 400, body: { message: 'Email không hợp lệ' } };
+      }
       const existing = await findUserByEmail(normalizedEmail);
       if (existing && String(existing.user_id) !== String(userId)) {
         return { status: 409, body: { message: 'Email đã được sử dụng bởi tài khoản khác' } };

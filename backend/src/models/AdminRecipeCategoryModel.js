@@ -35,7 +35,7 @@ class AdminRecipeCategoryModel {
 
   static async create({ ten_danh_muc, mo_ta }) {
     const existing = await query(
-      `SELECT danh_muc_cong_thuc_id FROM danh_muc_cong_thuc WHERE ten_danh_muc ILIKE $1`,
+      `SELECT danh_muc_cong_thuc_id FROM danh_muc_cong_thuc WHERE LOWER(ten_danh_muc) = LOWER($1)`,
       [ten_danh_muc.trim()]
     );
     if (existing.rows.length > 0) throw new Error('Danh mục công thức này đã tồn tại.');
@@ -52,7 +52,7 @@ class AdminRecipeCategoryModel {
   static async update(id, { ten_danh_muc, mo_ta }) {
     if (ten_danh_muc) {
       const existing = await query(
-        `SELECT danh_muc_cong_thuc_id FROM danh_muc_cong_thuc WHERE ten_danh_muc ILIKE $1 AND danh_muc_cong_thuc_id != $2`,
+        `SELECT danh_muc_cong_thuc_id FROM danh_muc_cong_thuc WHERE LOWER(ten_danh_muc) = LOWER($1) AND danh_muc_cong_thuc_id != $2`,
         [ten_danh_muc.trim(), id]
       );
       if (existing.rows.length > 0) throw new Error('Danh mục công thức này đã tồn tại.');
@@ -61,10 +61,11 @@ class AdminRecipeCategoryModel {
     const { rows } = await query(
       `UPDATE danh_muc_cong_thuc SET
          ten_danh_muc = COALESCE($1, ten_danh_muc),
-         mo_ta        = COALESCE($2, mo_ta)
+         mo_ta        = CASE WHEN $4::boolean THEN $2 ELSE mo_ta END
        WHERE danh_muc_cong_thuc_id = $3
        RETURNING danh_muc_cong_thuc_id, ten_danh_muc, mo_ta, ngay_tao`,
-      [ten_danh_muc ? ten_danh_muc.trim() : null, mo_ta ?? null, id]
+      // mo_ta omitted -> keep; null/"" (admin cleared the field) -> clear.
+      [ten_danh_muc ? ten_danh_muc.trim() : null, mo_ta || null, id, mo_ta !== undefined]
     );
     if (!rows[0]) throw new Error('Không tìm thấy danh mục công thức.');
     return AdminRecipeCategoryModel._map(rows[0]);

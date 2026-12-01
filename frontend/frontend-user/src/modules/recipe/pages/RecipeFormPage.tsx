@@ -33,6 +33,7 @@ export function RecipeFormPage() {
   const { id: editId } = useParams();
   const isEdit = Boolean(editId);
   const family = useAuthStore((state) => state.family)!;
+  const userId = useAuthStore((state) => state.user?.user_id);
   const categories = useRecipeStore((state) => state.categories);
   const loadCategories = useRecipeStore((state) => state.load);
 
@@ -65,6 +66,11 @@ export function RecipeFormPage() {
           navigate(`/recipes/${editId}`);
           return;
         }
+        if (userId && recipe.owner_id && recipe.owner_id !== userId) {
+          toast.error("Bạn chỉ có thể sửa công thức do chính mình tạo.");
+          navigate(`/recipes/${editId}`);
+          return;
+        }
         setTieuDe(recipe.recipe_name);
         setMoTa(recipe.description);
         setHuongDan(recipe.instructions.join("\n"));
@@ -93,7 +99,7 @@ export function RecipeFormPage() {
         navigate("/recipes");
       })
       .finally(() => setLoadingRecipe(false));
-  }, [editId, family.family_id, navigate]);
+  }, [editId, family.family_id, navigate, userId]);
 
   function updateIngredient(index: number, patch: Partial<IngredientRow>) {
     const next = [...ingredients];
@@ -130,7 +136,7 @@ export function RecipeFormPage() {
         .filter((row) => row.ten_nguyen_lieu.trim())
         .map((row) => ({
           ten_nguyen_lieu: row.ten_nguyen_lieu.trim(),
-          so_luong: Number(row.so_luong) || undefined,
+          so_luong: Number(row.so_luong.replace(",", ".")) || undefined,
           don_vi: row.don_vi || undefined,
           thuc_pham_id: row.thuc_pham_id,
         })),
@@ -199,7 +205,7 @@ export function RecipeFormPage() {
             <SelectContent>
               <SelectItem value="none">Không chọn</SelectItem>
               {categories.map((cat) => (
-                <SelectItem key={cat.id} value={cat.id}>
+                <SelectItem key={cat.id} value={String(cat.id)}>
                   {cat.ten}
                 </SelectItem>
               ))}

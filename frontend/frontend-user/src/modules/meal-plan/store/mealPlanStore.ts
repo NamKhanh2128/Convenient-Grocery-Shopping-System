@@ -122,6 +122,25 @@ interface MealPlanState {
 
 
 
+// Fridge-dependent data: fridge suggestions and the plan's missing ingredients.
+// Re-run whenever the fridge may have changed (e.g. after marking a meal cooked).
+function refreshInsights(
+  familyId: string,
+  days: string[],
+  set: (partial: Partial<MealPlanState>) => void,
+) {
+  void recipeApi.suggestions(familyId).then((suggestions) => {
+    set({ suggestions });
+  }).catch(() => set({ suggestions: [] }));
+
+  // Missing ingredients count from today onward, not already-passed days.
+  const today = localIso(new Date());
+  const missingFrom = today >= days[0] && today <= days[6] ? today : days[0];
+  void mealApi.getMissingIngredients(familyId, missingFrom, days[6]).then((planMissing) => {
+    set({ planMissing });
+  }).catch(() => set({ planMissing: [] }));
+}
+
 export const useMealPlanStore = create<MealPlanState>((set, get) => ({
 
   viewMode: "calendar",
@@ -168,26 +187,15 @@ export const useMealPlanStore = create<MealPlanState>((set, get) => ({
 
         mealApi.grouped(familyId, { from: days[0], to: days[6] }),
 
-        recipeApi.list(familyId, undefined, { lite: true }),
+        // Full payload: the detail popup lists ingredients and the picker counts
+        // them; lite rows come back with an empty ingredient list.
+        recipeApi.list(familyId, undefined, { lite: false }),
 
       ]);
 
       set({ groups, recipes, loading: false });
 
-      void recipeApi.suggestions(familyId).then((suggestions) => {
-
-        set({ suggestions });
-
-      }).catch(() => set({ suggestions: [] }));
-
-      // Missing ingredients count from today onward, not already-passed days.
-      const today = localIso(new Date());
-      const missingFrom = today >= days[0] && today <= days[6] ? today : days[0];
-      void mealApi.getMissingIngredients(familyId, missingFrom, days[6]).then((planMissing) => {
-
-        set({ planMissing });
-
-      }).catch(() => set({ planMissing: [] }));
+      refreshInsights(familyId, days, set);
 
     } catch {
 
@@ -317,6 +325,9 @@ export const useMealPlanStore = create<MealPlanState>((set, get) => ({
       }),
 
     }));
+
+    // Cooking deducted fridge stock — refresh suggestions / missing counts.
+    refreshInsights(familyId, get().weekDays, set);
 
   },
 

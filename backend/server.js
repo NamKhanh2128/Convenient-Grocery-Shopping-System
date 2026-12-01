@@ -22,6 +22,9 @@ const adminFamilyRoutes   = require('./src/routes/adminFamilyRoutes');
 const adminStatsRoutes    = require('./src/routes/adminStatsRoutes');
 const adminSettingsRoutes = require('./src/routes/adminSettingsRoutes');
 const adminNotificationRoutes = require('./src/routes/adminNotificationRoutes');
+const adminMealPlanRoutes = require('./src/routes/adminMealPlanRoutes');
+const adminShoppingRoutes = require('./src/routes/adminShoppingRoutes');
+const adminRecipeCategoryRoutes = require('./src/routes/adminRecipeCategoryRoutes');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -102,6 +105,9 @@ app.use('/api/admin/families',   adminFamilyRoutes);
 app.use('/api/admin/stats',      adminStatsRoutes);
 app.use('/api/admin/settings',   adminSettingsRoutes);
 app.use('/api/admin/notifications', adminNotificationRoutes);
+app.use('/api/admin/meal-plans', adminMealPlanRoutes);
+app.use('/api/admin/shopping-lists', adminShoppingRoutes);
+app.use('/api/admin/recipe-categories', adminRecipeCategoryRoutes);
 
 // Backward-compatible route aliases used by existing frontend flows.
 app.use('/shopping-lists', shoppingRoutes);

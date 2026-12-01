@@ -22,6 +22,12 @@ const UnitFormPage = lazy(() => import("@/pages/units/UnitFormPage").then((m) =>
 const SettingsPage = lazy(() => import("@/pages/settings/SettingsPage").then((m) => ({ default: m.SettingsPage })));
 const FamilyListPage = lazy(() => import("@/pages/families/FamilyListPage").then((m) => ({ default: m.FamilyListPage })));
 const NotificationListPage = lazy(() => import("@/pages/notifications/NotificationListPage").then((m) => ({ default: m.NotificationListPage })));
+const MealPlanListPage = lazy(() => import("@/pages/meal-plans/MealPlanListPage").then((m) => ({ default: m.MealPlanListPage })));
+const MealPlanDetailPage = lazy(() => import("@/pages/meal-plans/MealPlanDetailPage").then((m) => ({ default: m.MealPlanDetailPage })));
+const ShoppingListPage = lazy(() => import("@/pages/shopping/ShoppingListPage").then((m) => ({ default: m.ShoppingListPage })));
+const ShoppingListDetailPage = lazy(() => import("@/pages/shopping/ShoppingListDetailPage").then((m) => ({ default: m.ShoppingListDetailPage })));
+const RecipeCategoryListPage = lazy(() => import("@/pages/recipe-categories/RecipeCategoryListPage").then((m) => ({ default: m.RecipeCategoryListPage })));
+const RecipeCategoryFormPage = lazy(() => import("@/pages/recipe-categories/RecipeCategoryFormPage").then((m) => ({ default: m.RecipeCategoryFormPage })));
 
 function PageLoader() {
   return (
@@ -209,8 +215,76 @@ export function AdminRouter() {
               </AdminErrorBoundary>
             }
           />
-          <Route path="/recipe-categories" element={<Navigate to="/recipes" replace />} />
-          <Route path="/recipe-categories/*" element={<Navigate to="/recipes" replace />} />
+          <Route
+            path="/recipe-categories"
+            element={
+              <AdminErrorBoundary>
+                <Suspense fallback={<PageLoader />}>
+                  <RecipeCategoryListPage />
+                </Suspense>
+              </AdminErrorBoundary>
+            }
+          />
+          <Route
+            path="/recipe-categories/new"
+            element={
+              <AdminErrorBoundary>
+                <Suspense fallback={<PageLoader />}>
+                  <RecipeCategoryFormPage mode="create" />
+                </Suspense>
+              </AdminErrorBoundary>
+            }
+          />
+          <Route
+            path="/recipe-categories/:id"
+            element={
+              <AdminErrorBoundary>
+                <Suspense fallback={<PageLoader />}>
+                  <RecipeCategoryFormPage mode="edit" />
+                </Suspense>
+              </AdminErrorBoundary>
+            }
+          />
+          <Route
+            path="/meal-plans"
+            element={
+              <AdminErrorBoundary>
+                <Suspense fallback={<PageLoader />}>
+                  <MealPlanListPage />
+                </Suspense>
+              </AdminErrorBoundary>
+            }
+          />
+          <Route
+            path="/meal-plans/:id"
+            element={
+              <AdminErrorBoundary>
+                <Suspense fallback={<PageLoader />}>
+                  <MealPlanDetailPage />
+                </Suspense>
+              </AdminErrorBoundary>
+            }
+          />
+          <Route
+            path="/shopping-lists"
+            element={
+              <AdminErrorBoundary>
+                <Suspense fallback={<PageLoader />}>
+                  <ShoppingListPage />
+                </Suspense>
+              </AdminErrorBoundary>
+            }
+          />
+          <Route
+            path="/shopping-lists/:id"
+            element={
+              <AdminErrorBoundary>
+                <Suspense fallback={<PageLoader />}>
+                  <ShoppingListDetailPage />
+                </Suspense>
+              </AdminErrorBoundary>
+            }
+          />
 
           <Route
             path="/food-categories"
