@@ -172,6 +172,7 @@ Lệnh `npm run demo` tự động:
 | Quản trị viên (Admin app) | `admin@nateat.vn` | `Admin@123` |
 | Chủ gia đình "Gia đình An" | `user@nateat.vn` | `User@123` |
 | Thành viên gia đình | `member@nateat.vn` | `User@123` |
+| Nam Khánh (thành viên) | `namkhanh@nateat.vn` | `User@123` |
 
 Mã mời gia đình mẫu: `NATEAT01`. Khôi phục dữ liệu mẫu: dừng `npm run demo` rồi chạy `npm run db:reset` (Ctrl+C sau khi thấy "PostgreSQL ready"). Email (quên mật khẩu, lời mời gia đình) khi chưa cấu hình SMTP sẽ được in ra console của backend.
 

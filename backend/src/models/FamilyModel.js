@@ -251,7 +251,12 @@ const FamilyModel = {
     return normalizeUser(rows[0]);
   },
 
-  async resolveUserIdentity({ id, email, fullName }) {
+  /**
+   * Find the user for a request. With allowCreate=false (real JWT logins) a
+   * missing user yields null instead of silently creating a "dev" account —
+   * e.g. a browser still holding a token after the demo DB was reset.
+   */
+  async resolveUserIdentity({ id, email, fullName, allowCreate = true }) {
     await ensureSchema();
 
     if (id) {
@@ -263,6 +268,8 @@ const FamilyModel = {
       const byEmail = await this.findUserByEmail(email);
       if (byEmail) return byEmail;
     }
+
+    if (!allowCreate) return null;
 
     const fallbackEmail = email || `${String(id || 'dev-user').toLowerCase()}@dev.local`;
     const fallbackName = fullName || String(id || fallbackEmail).split('@')[0] || 'Dev User';

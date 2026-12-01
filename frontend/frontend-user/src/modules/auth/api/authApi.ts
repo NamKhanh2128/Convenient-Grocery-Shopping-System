@@ -116,6 +116,12 @@ export const authApi = {
   },
   async current(): Promise<AuthSession | null> {
     let token = localStorage.getItem(ACCESS_TOKEN_KEY);
+    // A "mock-token-…" left by the old offline frontend is not a real login:
+    // drop it so the user is sent to the login page instead of a ghost account.
+    if (token?.startsWith("mock-")) {
+      clearSession();
+      return null;
+    }
     if (!token) return null;
 
     let data: { user: User };

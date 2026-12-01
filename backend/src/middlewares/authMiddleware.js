@@ -15,8 +15,9 @@ function devEmailFromId(userId) {
   return `${String(userId || 'dev-user').trim().toLowerCase()}@dev.local`;
 }
 
-async function resolveRequestUser({ userId, email, fullName }) {
-  return FamilyModel.resolveUserIdentity({ id: userId, email, fullName });
+async function resolveRequestUser({ userId, email, fullName, allowCreate = true }) {
+  return FamilyModel.resolveUserIdentity({
+    allowCreate, id: userId, email, fullName });
 }
 
 async function authMiddleware(req, res, next) {
@@ -31,8 +32,10 @@ async function authMiddleware(req, res, next) {
     let user;
 
     if (token.startsWith('mock-token-')) {
-      if (IS_PROD) {
-        return res.status(401).json({ message: 'Mock tokens are disabled in production.' });
+      // Mock tokens auto-create "user-<uuid>@dev.local" accounts; only allow them
+      // when explicitly enabled for local testing.
+      if (IS_PROD || process.env.ALLOW_MOCK_TOKENS !== 'true') {
+        return res.status(401).json({ message: 'Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại.' });
       }
       const rawId = token.replace('mock-token-', '') || 'dev-user';
       user = await resolveRequestUser({
@@ -47,7 +50,10 @@ async function authMiddleware(req, res, next) {
         userId,
         email: payload.email,
         fullName: payload.full_name || payload.name,
+        allowCreate: false,
       });
+      // Valid signature but the account no longer exists (e.g. demo DB was reset).
+      if (!user) throw new Error('User for token no longer exists');
     }
 
     req.user = {

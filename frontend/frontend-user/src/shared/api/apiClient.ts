@@ -17,9 +17,17 @@ export const apiClient: AxiosInstance = axios.create({
   headers: { "Content-Type": "application/json" },
 });
 
+const LEGACY_SESSION_KEY = "nateat.session";
+
+/** Tokens minted by the old offline/mock frontend — the backend rejects them. */
+export function isMockToken(token: string | null | undefined): boolean {
+  return Boolean(token && token.startsWith("mock-"));
+}
+
 function getAccessToken(): string | null {
-  const session = getSession();
-  return session?.token ?? localStorage.getItem(ACCESS_TOKEN_KEY);
+  // The real login token always wins over a leftover offline/mock session.
+  const token = localStorage.getItem(ACCESS_TOKEN_KEY) ?? getSession()?.token ?? null;
+  return isMockToken(token) ? null : token;
 }
 
 apiClient.interceptors.request.use((config) => {
@@ -31,6 +39,7 @@ apiClient.interceptors.request.use((config) => {
 });
 
 function clearSessionAndRedirect() {
+  localStorage.removeItem(LEGACY_SESSION_KEY);
   localStorage.removeItem(ACCESS_TOKEN_KEY);
   localStorage.removeItem(REFRESH_TOKEN_KEY);
   // Avoid redirect loop if we're already on the login page.

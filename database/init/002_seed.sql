@@ -48,10 +48,11 @@ INSERT INTO foods (food_name, unit_id, category_id, icon) VALUES
 INSERT INTO users (email, password_hash, password_plain, full_name, phone, role) VALUES
   ('admin@nateat.vn',  '$2b$10$Fswc2vXgLioCKy7/BeObrOo.b/vS76R5llm3Ng1YXKO.PuU8dcpSy', 'Admin@123', 'Quản trị viên', '0900000001', 'admin'),
   ('user@nateat.vn',   '$2b$10$MZzFh2AKSwQoisNUql837egdFBbGdfunLBg3FqxTVamR.yxvAQwaO', 'User@123',  'Nguyễn Văn An',  '0900000002', 'user'),
-  ('member@nateat.vn', '$2b$10$MZzFh2AKSwQoisNUql837egdFBbGdfunLBg3FqxTVamR.yxvAQwaO', 'User@123',  'Trần Thị Bình',  '0900000003', 'user');
+  ('member@nateat.vn', '$2b$10$MZzFh2AKSwQoisNUql837egdFBbGdfunLBg3FqxTVamR.yxvAQwaO', 'User@123',  'Trần Thị Bình',  '0900000003', 'user'),
+  ('namkhanh@nateat.vn', '$2b$10$MZzFh2AKSwQoisNUql837egdFBbGdfunLBg3FqxTVamR.yxvAQwaO', 'User@123', 'Nam Khánh', '0900000004', 'user');
 
 INSERT INTO family_groups (name, created_by, code) VALUES ('Gia đình An', 2, 'NATEAT01');
-INSERT INTO group_members (group_id, user_id, role) VALUES (1, 2, 'admin'), (1, 3, 'member');
+INSERT INTO group_members (group_id, user_id, role) VALUES (1, 2, 'admin'), (1, 3, 'member'), (1, 4, 'member');
 
 INSERT INTO danh_muc_cong_thuc (ten_danh_muc, mo_ta) VALUES
   ('Món chính', 'Các món ăn chính trong bữa cơm'),
@@ -156,4 +157,5 @@ INSERT INTO food_usage_events (user_id, food_id, event_type, quantity, unit_id, 
 INSERT INTO family_activities (family_id, user_id, action_type, message, target) VALUES
   (1, 2, 'family', 'đã tạo gia đình "Gia đình An"', 'Gia đình An'),
   (1, 3, 'family', 'đã tham gia gia đình bằng mã mời', 'Gia đình An'),
+  (1, 4, 'family', 'đã tham gia gia đình bằng mã mời', 'Gia đình An'),
   (1, 2, 'shopping', 'đã tạo danh sách mua sắm "Đi chợ cuối tuần"', 'Đi chợ cuối tuần');

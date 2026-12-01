@@ -90,8 +90,11 @@ function authRequired(req, res, next) {
   const token = header.split(' ')[1];
 
   if (token.startsWith('mock-token-')) {
-    if (process.env.NODE_ENV === 'production') {
-      return res.status(401).json({ message: 'Token mock không được phép trong môi trường production.' });
+    // Stale sessions from the old offline/mock frontend still send these. They
+    // used to be mapped onto a real account (user id 1 = admin), so they are now
+    // rejected unless explicitly enabled for local testing.
+    if (process.env.ALLOW_MOCK_TOKENS !== 'true' || process.env.NODE_ENV === 'production') {
+      return res.status(401).json({ message: 'Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại.' });
     }
     resolveMockUser(token)
       .then((user) => {

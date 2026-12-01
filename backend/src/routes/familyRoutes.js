@@ -11,8 +11,9 @@ function devEmailFromId(userId) {
   return `${String(userId || 'dev-user').trim().toLowerCase()}@dev.local`;
 }
 
-async function resolveRequestUser({ userId, email, fullName }) {
+async function resolveRequestUser({ userId, email, fullName, allowCreate = true }) {
   return FamilyModel.resolveUserIdentity({
+    allowCreate,
     id: userId,
     email,
     fullName,
@@ -30,7 +31,11 @@ async function authenticateFamilyRequest(req, res, next) {
   try {
     let user;
 
-    if (token.startsWith('mock-token-') && process.env.NODE_ENV !== 'production') {
+    if (
+      token.startsWith('mock-token-') &&
+      process.env.NODE_ENV !== 'production' &&
+      process.env.ALLOW_MOCK_TOKENS === 'true'
+    ) {
       const rawId = token.replace('mock-token-', '') || 'dev-user';
       user = await resolveRequestUser({
         userId: rawId,
@@ -38,7 +43,7 @@ async function authenticateFamilyRequest(req, res, next) {
         fullName: rawId,
       });
     } else if (token.startsWith('mock-token-')) {
-      return res.status(401).json({ success: false, data: null, message: 'Mock tokens are disabled in production.' });
+      return res.status(401).json({ success: false, data: null, message: 'Phiên đăng nhập không hợp lệ. Vui lòng đăng nhập lại.' });
     } else {
       const payload = authTokenService.verifyAccessToken(token);
       const userId = payload.user_id || payload.id || payload.sub;
@@ -46,7 +51,10 @@ async function authenticateFamilyRequest(req, res, next) {
         userId,
         email: payload.email,
         fullName: payload.full_name || payload.name,
+        allowCreate: false,
       });
+      // Valid signature but the account no longer exists (e.g. demo DB was reset).
+      if (!user) throw new Error('User for token no longer exists');
     }
 
     req.user = { id: user.user_id, user_id: user.user_id, email: user.email, role: user.role };

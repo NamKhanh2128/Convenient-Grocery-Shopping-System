@@ -153,7 +153,7 @@ if (stopping) await new Promise(() => {});
 
 console.log(`
 \x1b[1m[demo] NATEAT is running\x1b[0m
-  User app : http://localhost:5173   (user@nateat.vn / User@123, member@nateat.vn / User@123)
+  User app : http://localhost:5173   (user@nateat.vn, member@nateat.vn, namkhanh@nateat.vn — all User@123)
   Admin app: http://localhost:5174   (admin@nateat.vn / Admin@123)
   API      : http://localhost:3000/health
   Ctrl+C to stop. Reset demo data: npm run db:reset (while stopped)
