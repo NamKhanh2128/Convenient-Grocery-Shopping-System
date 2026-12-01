@@ -82,7 +82,9 @@ process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
 
 main().catch(async (err) => {
-  console.error('[local-db] Failed:', err);
+  console.error('[local-db] Failed:', err ?? 'PostgreSQL exited during startup');
+  console.error(`[local-db] Port ${PORT} is probably already in use (another demo still running?).`);
+  console.error('[local-db] Run `npm run db:stop`, or `npm run db:reset` to start from a fresh database.');
   try { await pg.stop(); } catch { /* ignore */ }
   process.exit(1);
 });
