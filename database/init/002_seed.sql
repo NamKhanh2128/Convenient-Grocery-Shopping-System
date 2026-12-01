@@ -46,10 +46,10 @@ INSERT INTO foods (food_name, unit_id, category_id, icon) VALUES
   ('Táo',         (SELECT id FROM units WHERE name='quả'),   6, '🍎');
 
 INSERT INTO users (email, password_hash, password_plain, full_name, phone, role) VALUES
-  ('admin@nateat.vn',  '$2b$10$Fswc2vXgLioCKy7/BeObrOo.b/vS76R5llm3Ng1YXKO.PuU8dcpSy', 'Admin@123', 'Quản trị viên', '0900000001', 'admin'),
-  ('user@nateat.vn',   '$2b$10$MZzFh2AKSwQoisNUql837egdFBbGdfunLBg3FqxTVamR.yxvAQwaO', 'User@123',  'Nguyễn Văn An',  '0900000002', 'user'),
-  ('member@nateat.vn', '$2b$10$MZzFh2AKSwQoisNUql837egdFBbGdfunLBg3FqxTVamR.yxvAQwaO', 'User@123',  'Trần Thị Bình',  '0900000003', 'user'),
-  ('namkhanh@nateat.vn', '$2b$10$MZzFh2AKSwQoisNUql837egdFBbGdfunLBg3FqxTVamR.yxvAQwaO', 'User@123', 'Nam Khánh', '0900000004', 'user');
+  ('admin@nateat.vn',  '$2b$10$Fswc2vXgLioCKy7/BeObrOo.b/vS76R5llm3Ng1YXKO.PuU8dcpSy', NULL, 'Quản trị viên', '0900000001', 'admin'),
+  ('user@nateat.vn',   '$2b$10$MZzFh2AKSwQoisNUql837egdFBbGdfunLBg3FqxTVamR.yxvAQwaO', NULL,  'Nguyễn Văn An',  '0900000002', 'user'),
+  ('member@nateat.vn', '$2b$10$MZzFh2AKSwQoisNUql837egdFBbGdfunLBg3FqxTVamR.yxvAQwaO', NULL,  'Trần Thị Bình',  '0900000003', 'user'),
+  ('namkhanh@nateat.vn', '$2b$10$MZzFh2AKSwQoisNUql837egdFBbGdfunLBg3FqxTVamR.yxvAQwaO', NULL, 'Nam Khánh', '0900000004', 'user');
 
 INSERT INTO family_groups (name, created_by, code) VALUES ('Gia đình An', 2, 'NATEAT01');
 INSERT INTO group_members (group_id, user_id, role) VALUES (1, 2, 'admin'), (1, 3, 'member'), (1, 4, 'member');

@@ -71,9 +71,9 @@ export function FridgeFormPage({ mode }: { mode: "add" | "edit" }) {
 
   return (
     <>
-      <ScreenHeader title={mode === "add" ? "Thêm thực phẩm" : "Cập nhật thực phẩm"} subtitle="Flow: nhập thông tin → validate → lưu database → cập nhật danh sách → success popup." />
+      <ScreenHeader title={mode === "add" ? "Thêm thực phẩm" : "Cập nhật thực phẩm"} subtitle="Nhập thực phẩm, số lượng, hạn sử dụng và nơi bảo quản. NATEAT sẽ nhắc bạn trước khi hết hạn." />
       <form onSubmit={handleSubmit(onSubmit)} className="max-w-2xl space-y-4 rounded-[8px] bg-white p-6 shadow-card">
-        <Controller control={control} name="food_id" render={({ field }) => <Select value={field.value} onValueChange={field.onChange}><SelectTrigger><SelectValue placeholder="Chọn food_id từ bảng foods" /></SelectTrigger><SelectContent>{foods.map((food) => <SelectItem key={food.food_id} value={food.food_id}>{food.icon} {food.food_name} · {food.category} · {food.unit}</SelectItem>)}</SelectContent></Select>} />
+        <Controller control={control} name="food_id" render={({ field }) => <Select value={field.value} onValueChange={field.onChange}><SelectTrigger><SelectValue placeholder="Chọn thực phẩm" /></SelectTrigger><SelectContent>{foods.map((food) => <SelectItem key={food.food_id} value={food.food_id}>{food.icon} {food.food_name} · {food.category} · {food.unit}</SelectItem>)}</SelectContent></Select>} />
         {errors.food_id && <p className="text-xs text-destructive">{errors.food_id.message}</p>}
         <Input type="number" step="0.1" placeholder="Số lượng" {...register("quantity")} />
         {errors.quantity && <p className="text-xs text-destructive">{errors.quantity.message}</p>}

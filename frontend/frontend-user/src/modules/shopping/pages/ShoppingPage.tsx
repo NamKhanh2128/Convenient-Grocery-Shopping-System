@@ -54,7 +54,7 @@ export function ShoppingPage() {
     <>
       <ScreenHeader
         title="Quản lý danh sách mua sắm"
-        subtitle="Shopping chỉ quản lý checklist, quantity và trạng thái. Nhận mua/từ chối mua nằm trong Nhóm gia đình."
+        subtitle="Danh sách đi chợ chung của cả nhà. Mua đến đâu, tủ lạnh tự cập nhật đến đó."
         actions={<Button asChild className="rounded-[8px] bg-[#ffb11f]"><Link to="/shopping/create"><Plus className="mr-2 h-4 w-4" />Tạo danh sách</Link></Button>}
       />
       <div className="mb-5 flex flex-wrap gap-2">
@@ -81,7 +81,7 @@ export function ShoppingPage() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-[240px] flex-1">
                   <h3 className="text-xl font-extrabold">{list.title}</h3>
-                  <p className="text-sm text-[#746d82]">{list.list_type === "weekly" ? "Theo tuần" : "Theo ngày"} · {formatDate(list.plan_date)} · {completed}/{list.items.length} completed · {partial} partial · {assigned}</p>
+                  <p className="text-sm text-[#746d82]">{list.list_type === "weekly" ? "Theo tuần" : "Theo ngày"} · {formatDate(list.plan_date)} · {completed}/{list.items.length} đã mua đủ · {partial} mua một phần · {assigned}</p>
                   <div className="mt-3 h-2 rounded-full bg-[#eee9f7]"><div className="h-full rounded-full bg-[#31c875] transition-all" style={{ width: `${progress}%` }} /></div>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -111,7 +111,7 @@ export function ShoppingPage() {
         )}
       </div>
       <AppModal open={Boolean(completeId)} onOpenChange={(open) => !open && setCompleteId(null)} type="confirm" title="Hoàn tất mua sắm?" primaryLabel="Hoàn tất" secondaryLabel="Tiếp tục" onPrimary={async () => { if (completeId) await completeList(completeId); }}>
-        Danh sách chỉ chuyển DONE nếu tất cả mặt hàng đã COMPLETED.
+        Danh sách chỉ hoàn tất khi tất cả mặt hàng đã được mua đủ.
       </AppModal>
     </>
   );

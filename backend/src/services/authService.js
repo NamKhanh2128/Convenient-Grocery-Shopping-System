@@ -46,6 +46,8 @@ function ensureUserExtraSchema() {
     userExtraSchemaReadyPromise = pool.query(`
       ALTER TABLE ${u.table} ADD COLUMN IF NOT EXISTS avatar_url VARCHAR;
       ALTER TABLE ${u.table} ADD COLUMN IF NOT EXISTS password_plain VARCHAR;
+      -- Passwords are only ever stored as bcrypt hashes; scrub any legacy plaintext copies.
+      UPDATE ${u.table} SET password_plain = NULL WHERE password_plain IS NOT NULL;
     `);
   }
 
@@ -356,7 +358,6 @@ const authService = {
       fullName: String(full_name).trim(),
       email: normalizedEmail,
       passwordHash,
-      passwordPlain: String(password),
       phone: isBlank(phone) ? null : String(phone).trim(),
     });
 
@@ -495,7 +496,7 @@ const authService = {
     }
 
     const passwordHash = await bcrypt.hash(String(newPassword), 10);
-    await updateUserPassword(record.user_id, passwordHash, String(newPassword));
+    await updateUserPassword(record.user_id, passwordHash);
     await markPasswordResetTokenUsed(record.id);
     await revokeAllRefreshTokensForUser(record.user_id);
 
@@ -526,7 +527,7 @@ const authService = {
     }
 
     const passwordHash = await bcrypt.hash(String(newPassword), 10);
-    await updateUserPassword(userId, passwordHash, String(newPassword));
+    await updateUserPassword(userId, passwordHash);
 
     return { status: 200, body: { message: 'Đổi mật khẩu thành công' } };
   },

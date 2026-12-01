@@ -84,7 +84,7 @@ class AdminUserModel {
       `INSERT INTO users (full_name, email, phone, password_hash, password_plain, role, is_locked)
        VALUES ($1, $2, $3, $4, $5, $6, $7)
        RETURNING ${USER_COLUMNS}`,
-      [full_name, email.toLowerCase(), phone || null, password_hash, password, (role || 'user').toLowerCase(), Boolean(is_locked)]
+      [full_name, email.toLowerCase(), phone || null, password_hash, null, (role || 'user').toLowerCase(), Boolean(is_locked)]
     );
     return AdminUserModel._mapUser(rows[0]);
   }
@@ -153,7 +153,7 @@ class AdminUserModel {
     const password_hash = await bcrypt.hash(new_password, 10);
     const { rowCount } = await query(
       `UPDATE users SET password_hash = $1, password_plain = $2, failed_login_attempts = 0, updated_at = NOW() WHERE id = $3`,
-      [password_hash, new_password, id]
+      [password_hash, null, id]
     );
     if (rowCount === 0) throw new Error('Không tìm thấy người dùng.');
   }

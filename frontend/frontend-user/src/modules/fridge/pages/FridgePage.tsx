@@ -146,7 +146,7 @@ export function FridgePage() {
     <>
       <ScreenHeader
         title="Quản lý tủ lạnh"
-        subtitle="Hiển thị danh sách kho thực phẩm, lọc, thêm, cập nhật, xóa và xem cảnh báo hết hạn theo UC003."
+        subtitle="Theo dõi mọi thực phẩm của cả nhà, hạn sử dụng và những món cần dùng trước."
         actions={
           <div className="flex flex-wrap gap-2">
             {deleteMode && (

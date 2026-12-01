@@ -140,8 +140,8 @@ export function ShoppingDetailPage() {
       const item = list.items.find((row) => row.id === checkingId);
       const added = Math.max(0, quantity - (item?.inventory_synced_quantity ?? item?.bought_quantity ?? 0));
       await recordPurchase(checkingId, quantity, family.family_id, id);
-      const status = quantity >= (item?.quantity ?? 0) ? "completed" : "partial";
-      toast.success(`Đã cập nhật ${status}. Tủ lạnh +${added}.`);
+      const status = quantity >= (item?.quantity ?? 0) ? "Đã mua đủ" : "Đã mua một phần";
+      toast.success(`${status}. Tủ lạnh +${added}.`);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Không thể cập nhật mặt hàng.");
     } finally {
