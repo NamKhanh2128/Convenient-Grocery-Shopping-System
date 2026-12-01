@@ -389,6 +389,8 @@ export interface AuthSession {
 export interface RecipeSuggestion {
   recipe: Recipe;
   available_food_ids: string[];
+  /** Names of the ingredients already in the family fridge. */
+  available_names?: string[];
   missing: Array<{ food: Food; quantity: number }>;
 }
 

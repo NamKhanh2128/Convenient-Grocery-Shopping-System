@@ -92,7 +92,7 @@ export function DashboardPage() {
                 <span className="inline-flex rounded-full bg-[#b98493] px-5 py-2 text-xs font-extrabold uppercase tracking-wide">Gợi ý hôm nay</span>
                 <h2 className="mt-5 max-w-xl text-4xl font-extrabold leading-tight">{suggestion.recipe.recipe_name}<br />từ nguyên liệu sẵn có</h2>
                 <div className="mt-5 space-y-2 text-base">
-                  <div className="flex gap-2"><CheckCircle2 className="h-5 w-5 text-[#34d77b]" />Có sẵn: {suggestion.available_food_ids.map((id) => fridge.find((f) => f.food_id === id)?.food.food_name).filter(Boolean).join(", ") || "Đang kiểm tra"}</div>
+                  <div className="flex gap-2"><CheckCircle2 className="h-5 w-5 text-[#34d77b]" />Có sẵn: {(suggestion.available_names?.length ? suggestion.available_names : suggestion.available_food_ids.map((id) => fridge.find((f) => f.food_id === id)?.food.food_name).filter(Boolean)).join(", ") || "Chưa có nguyên liệu nào"}</div>
                   <div className="flex gap-2"><AlertCircle className="h-5 w-5 text-[#ff5d75]" />Còn thiếu: {suggestion.missing.map((item) => item.food.food_name).join(", ") || "Đủ nguyên liệu"}</div>
                 </div>
                 <div className="mt-7 flex flex-wrap gap-3">

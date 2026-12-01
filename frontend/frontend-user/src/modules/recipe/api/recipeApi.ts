@@ -82,6 +82,7 @@ type SuggestResponse = {
   suggestions: Array<{
     recipe: BackendRecipe;
     available_food_ids: string[];
+    available_names?: string[];
     missing: Array<{
       food_id: string;
       food_name: string;
@@ -263,6 +264,7 @@ export const recipeApi = {
     return data.suggestions.map((item) => ({
       recipe: toRecipe(item.recipe),
       available_food_ids: item.available_food_ids,
+      available_names: item.available_names ?? [],
       missing: item.missing.map((m) => ({
         food: {
           food_id: m.food_id,

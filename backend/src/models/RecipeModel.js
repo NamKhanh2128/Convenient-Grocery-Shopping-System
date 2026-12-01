@@ -585,11 +585,15 @@ class RecipeModel {
   static computeMissing(recipe, stock) {
     const missing = [];
     const available_food_ids = [];
+    const available_names = [];
     for (const ing of recipe.nguyen_lieu) {
       const byUnit = stock.get(normalizeText(ing.ten_nguyen_lieu));
       const { base, factor, quantity: needBase } = toBaseUnit(Number(ing.so_luong) || 1, ing.don_vi);
       const availableBase = byUnit?.get(base) || 0;
-      if (availableBase >= needBase) available_food_ids.push(ing.thuc_pham_id || `ing-${ing.id}`);
+      if (availableBase >= needBase) {
+        available_food_ids.push(ing.thuc_pham_id || `ing-${ing.id}`);
+        available_names.push(ing.ten_nguyen_lieu);
+      }
       else missing.push({
         food_id: ing.thuc_pham_id || `ing-${ing.id}`,
         food_name: ing.ten_nguyen_lieu,
@@ -597,7 +601,7 @@ class RecipeModel {
         unit: ing.don_vi || 'g',
       });
     }
-    return { missing, available_food_ids };
+    return { missing, available_food_ids, available_names };
   }
 
   // Ranks every visible recipe (incl. family-shared ones) by how few
