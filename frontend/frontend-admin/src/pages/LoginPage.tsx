@@ -192,7 +192,7 @@ export function LoginPage() {
         secondaryLabel={t("close")}
         onPrimary={() => { toast.info("Đã gửi yêu cầu hỗ trợ tài khoản."); }}
       >
-        Tài khoản quản trị của bạn đã bị khóa do nhập sai mật khẩu quá 5 lần hoặc vi phạm chính sách bảo mật hệ thống.
+        Tài khoản quản trị của bạn đã bị khóa do vi phạm chính sách bảo mật hệ thống.
       </AppModal>
     </div>
   );

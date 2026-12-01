@@ -9,7 +9,6 @@ const MISSING_INFO_MESSAGE = 'Vui lòng nhập đầy đủ thông tin';
 const INVALID_TOKEN_MESSAGE = 'Token không hợp lệ hoặc đã hết hạn';
 const DEFAULT_ACCESS_EXPIRES_IN = '1h';
 const DEFAULT_REFRESH_EXPIRES_IN = '7d';
-const MAX_FAILED_LOGIN_ATTEMPTS = Number(process.env.MAX_FAILED_LOGIN_ATTEMPTS || 5);
 const PASSWORD_RESET_TOKEN_TTL_MS = Number(process.env.PASSWORD_RESET_TOKEN_TTL_MINUTES || 60) * 60 * 1000;
 const FRONTEND_USER_URL = process.env.FRONTEND_USER_URL || 'http://localhost:5173';
 const FRONTEND_ADMIN_URL = process.env.FRONTEND_ADMIN_URL || 'http://localhost:5174';
@@ -107,19 +106,6 @@ async function findUserByEmail(email) {
     : null;
 }
 
-async function registerFailedLogin(userId, currentAttempts) {
-  const attempts = (currentAttempts || 0) + 1;
-  const shouldLock = attempts >= MAX_FAILED_LOGIN_ATTEMPTS;
-
-  await pool.query(
-    `UPDATE ${u.table}
-     SET failed_login_attempts = $2, is_locked = is_locked OR $3
-     WHERE ${u.id} = $1`,
-    [userId, attempts, shouldLock]
-  );
-
-  return { attempts, locked: shouldLock };
-}
 
 async function registerSuccessfulLogin(userId) {
   await pool.query(
@@ -405,13 +391,7 @@ const authService = {
 
     const isPasswordValid = await bcrypt.compare(String(password), user.password);
     if (!isPasswordValid) {
-      const { locked } = await registerFailedLogin(user.user_id, user.failed_login_attempts);
-      if (locked) {
-        return {
-          status: 403,
-          body: { message: 'Tài khoản đã bị khóa do nhập sai mật khẩu quá nhiều lần.' },
-        };
-      }
+      // No automatic lockout on wrong passwords — only an admin can lock an account.
       return { status: 401, body: { message: 'Mật khẩu không đúng' } };
     }
 

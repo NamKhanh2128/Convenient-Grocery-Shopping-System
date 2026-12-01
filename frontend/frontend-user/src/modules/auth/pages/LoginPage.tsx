@@ -100,7 +100,7 @@ export function LoginPage() {
         </div>
       </section>
       <AppModal open={lockedOpen} onOpenChange={setLockedOpen} type="error" title="Tài khoản bị khóa" primaryLabel="Đặt lại mật khẩu" secondaryLabel={t("close")} onPrimary={() => navigate("/forgot-password")}>
-        Bạn đã nhập sai quá 5 lần. Hãy đặt lại mật khẩu qua email để mở khóa tài khoản.
+        Tài khoản của bạn đã bị quản trị viên khóa. Vui lòng liên hệ quản trị viên hoặc đặt lại mật khẩu.
       </AppModal>
     </div>
   );
