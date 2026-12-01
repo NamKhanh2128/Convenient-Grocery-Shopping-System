@@ -176,7 +176,27 @@ Lệnh `npm run demo` tự động:
 
 Mã mời gia đình mẫu: `NATEAT01`. Khôi phục dữ liệu mẫu: dừng `npm run demo` rồi chạy `npm run db:reset` (Ctrl+C sau khi thấy "PostgreSQL ready"). Email (quên mật khẩu, lời mời gia đình) khi chưa cấu hình SMTP sẽ được in ra console của backend.
 
-### ☁️ Deploy lên cloud (Render Blueprint)
+### ☁️ Deploy lên cloud (Railway — đang chạy)
+
+| | URL |
+|---|---|
+| User app | https://user-production-20a1794d.up.railway.app |
+| Admin app | https://admin-production-5e05110a.up.railway.app |
+| API | https://api-production-ffe2bb80.up.railway.app/health |
+
+Project Railway `nateat` gồm 4 service: `Postgres`, `api`, `user`, `admin`. Mỗi service build bằng Dockerfile trong [deploy/railway/](deploy/railway/) (chọn qua biến `RAILWAY_DOCKERFILE_PATH`, build context = thư mục gốc). API tự áp `database/init/*.sql` khi DB còn trống, nên các tài khoản demo ở trên dùng được ngay.
+
+Cập nhật bản deploy sau khi sửa code (từ thư mục gốc, cần `railway login`):
+
+```bash
+railway up --service api --detach     # backend
+railway up --service user --detach    # app người dùng
+railway up --service admin --detach   # app admin
+```
+
+Biến môi trường: `api` cần `DATABASE_URL=${{Postgres.DATABASE_URL}}`, `DB_SSL=false`, `JWT_SECRET*`, `CORS_ORIGINS`/`FRONTEND_*_URL` = domain của 2 frontend; `user` cần `VITE_API_BASE_URL=<api>/api`; `admin` cần `VITE_API_BASE_URL=<api>`.
+
+### ☁️ Deploy lên cloud (Render Blueprint — phương án thay thế)
 
 File [render.yaml](render.yaml) mô tả toàn bộ hệ thống (PostgreSQL + API + 2 static site). Trên Render: **New → Blueprint → chọn repo này → Apply**. API tự khởi tạo schema + dữ liệu mẫu ở lần chạy đầu (`backend/scripts/init-db.js`).
 
